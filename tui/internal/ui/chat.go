@@ -1551,6 +1551,7 @@ var keyHelp = []struct{ key, desc string }{
 	{"alt+c/r/k/d", "compact · reset · kill · delete"},
 	{"alt+enter", "newline (also ctrl+j)"},
 	{"pgup/pgdn", "scroll (also ctrl+u/d)"},
+	{"ctrl+y", "select mode: copy text with the mouse"},
 	{"home/end", "top/bottom (empty box)"},
 	{"tab", "complete a /command"},
 	{"ctrl+q", "quit (also ctrl+c)"},

@@ -2092,3 +2092,17 @@ func TestSessionResetFrameClearsAndReloads(t *testing.T) {
 		t.Fatal("new session history not shown")
 	}
 }
+
+func TestCtrlYTogglesSelectMode(t *testing.T) {
+	a := testApp(100, 30)
+	a.splash = false
+	if cmd := a.key(tea.KeyMsg{Type: tea.KeyCtrlY}); cmd == nil || !a.selecting {
+		t.Fatalf("ctrl+y should enter select mode and release the mouse")
+	}
+	if v := a.View(); !strings.Contains(v, "select mode") {
+		t.Fatalf("select mode should be shown in the footer:\n%s", v)
+	}
+	if cmd := a.key(tea.KeyMsg{Type: tea.KeyCtrlY}); cmd == nil || a.selecting {
+		t.Fatalf("second ctrl+y should leave select mode and re-capture the mouse")
+	}
+}
