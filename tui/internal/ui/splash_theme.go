@@ -114,6 +114,11 @@ func splashFor(t Theme) *splashSet { return fullSplash.forTheme(t) }
 
 // forTheme returns (and caches) this art recolored for a theme.
 func (a *splashArtT) forTheme(t Theme) *splashSet {
+	if t.Host {
+		// The terminal theme has no hex tones to recolor into: show the
+		// house art as drawn.
+		t = themes["harbor"]
+	}
 	if s, ok := a.sets[t.Name]; ok {
 		return s
 	}

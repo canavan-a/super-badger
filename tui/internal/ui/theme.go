@@ -24,15 +24,32 @@ type Theme struct {
 	Danger  string
 	Success string
 	CodeBg  string
+
+	// Host marks the "terminal" theme: colors are the terminal's own palette
+	// (ANSI numbers, "" for its default) and nothing paints a background, so
+	// the terminal's background, transparency and color scheme show through.
+	Host bool
+}
+
+// hostTheme is the "terminal" theme. It is kept out of themes because
+// everything there is hex and gets blended (the splash recoloring).
+var hostTheme = Theme{
+	Name:    "terminal",
+	Border:  "8",
+	Muted:   "8",
+	Accent:  "6",
+	Danger:  "1",
+	Success: "2",
+	Host:    true,
 }
 
 var themes = map[string]Theme{
-	"harbor": {"harbor", "#101422", "#1a2140", "#3a4e80", "#5a6c9c", "#6e84b8", "#c4deff", "#aafffa", "#ff7a90", "#7ee6b0", "#0b0e1a"},
-	"dark":   {"dark", "#0d1117", "#161b22", "#30363d", "#6e7681", "#8b949e", "#e6edf3", "#2f81f7", "#f85149", "#3fb950", "#161b22"},
-	"slate":  {"slate", "#1e2530", "#262e3b", "#3c4757", "#6b7a90", "#93a0b3", "#dde3ea", "#5aa9e6", "#ef6a6a", "#6fcf97", "#232b37"},
-	"ember":  {"ember", "#050403", "#0c0908", "#3a2620", "#6a5045", "#8a6c5f", "#e8d9d0", "#e0703c", "#c93a3a", "#4f9e70", "#0c0908"},
-	"light":  {"light", "#ffffff", "#eef2f7", "#d0d7de", "#8c959f", "#57606a", "#1b1f24", "#0969da", "#cf222e", "#1a7f37", "#f6f8fa"},
-	"sepia":  {"sepia", "#f4ecd8", "#e8dcc0", "#d8c6a0", "#a39373", "#7a6a4d", "#3b2f1e", "#a0651b", "#a13c2c", "#4e7c3a", "#ece0c6"},
+	"harbor": {"harbor", "#101422", "#1a2140", "#3a4e80", "#5a6c9c", "#6e84b8", "#c4deff", "#aafffa", "#ff7a90", "#7ee6b0", "#0b0e1a", false},
+	"dark":   {"dark", "#0d1117", "#161b22", "#30363d", "#6e7681", "#8b949e", "#e6edf3", "#2f81f7", "#f85149", "#3fb950", "#161b22", false},
+	"slate":  {"slate", "#1e2530", "#262e3b", "#3c4757", "#6b7a90", "#93a0b3", "#dde3ea", "#5aa9e6", "#ef6a6a", "#6fcf97", "#232b37", false},
+	"ember":  {"ember", "#050403", "#0c0908", "#3a2620", "#6a5045", "#8a6c5f", "#e8d9d0", "#e0703c", "#c93a3a", "#4f9e70", "#0c0908", false},
+	"light":  {"light", "#ffffff", "#eef2f7", "#d0d7de", "#8c959f", "#57606a", "#1b1f24", "#0969da", "#cf222e", "#1a7f37", "#f6f8fa", false},
+	"sepia":  {"sepia", "#f4ecd8", "#e8dcc0", "#d8c6a0", "#a39373", "#7a6a4d", "#3b2f1e", "#a0651b", "#a13c2c", "#4e7c3a", "#ece0c6", false},
 }
 
 type Styles struct {
@@ -51,10 +68,28 @@ type Styles struct {
 
 func NewStyles(name string) Styles {
 	t, ok := themes[name]
+	if name == hostTheme.Name {
+		t, ok = hostTheme, true
+	}
 	if !ok {
 		t = themes["harbor"]
 	}
-	fg := func(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
+	fg := func(c string) lipgloss.Style { return fgStyle(c) }
+	if t.Host {
+		return Styles{
+			T:       t,
+			Text:    lipgloss.NewStyle(),
+			Muted:   fg(t.Muted),
+			Soft:    lipgloss.NewStyle().Faint(true),
+			Primary: fg(t.Accent),
+			Danger:  fg(t.Danger),
+			Success: fg(t.Success),
+			Bold:    lipgloss.NewStyle().Bold(true),
+			Border:  fg(t.Border),
+			Code:    lipgloss.NewStyle(),
+			Sel:     lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(t.Accent)),
+		}
+	}
 	return Styles{
 		T:       t,
 		Text:    fg(t.Text),
@@ -85,7 +120,10 @@ func sgr(kind int, hex string) string {
 // color. Styled spans end in a reset, which would drop back to the terminal's
 // own colors mid-line, so the base colors are re-applied after every reset.
 func (s Styles) Paint(view string, w, h int) string {
-	base := sgr(48, s.T.Bg) + sgr(38, s.T.Text)
+	base := ""
+	if !s.T.Host {
+		base = sgr(48, s.T.Bg) + sgr(38, s.T.Text)
+	}
 	lines := strings.Split(view, "\n")
 	if len(lines) > h {
 		lines = lines[:h]
@@ -96,8 +134,10 @@ func (s Styles) Paint(view string, w, h int) string {
 	clip := lipgloss.NewStyle().MaxWidth(w)
 	for i, l := range lines {
 		l = clip.Render(l)
-		l = strings.ReplaceAll(l, "\x1b[0m", "\x1b[0m"+base)
-		l = strings.ReplaceAll(l, "\x1b[m", "\x1b[m"+base)
+		if base != "" {
+			l = strings.ReplaceAll(l, "\x1b[0m", "\x1b[0m"+base)
+			l = strings.ReplaceAll(l, "\x1b[m", "\x1b[m"+base)
+		}
 		if pad := w - lipgloss.Width(l); pad > 0 {
 			l += strings.Repeat(" ", pad)
 		}
@@ -106,9 +146,30 @@ func (s Styles) Paint(view string, w, h int) string {
 	return strings.Join(lines, "\n")
 }
 
-// chip is a filled label, e.g. the "you" / station-name tags.
+// fgStyle colors text, or leaves it the terminal's default for "".
+func fgStyle(c string) lipgloss.Style {
+	if c == "" {
+		return lipgloss.NewStyle()
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(c))
+}
+
+// chip is a filled label, e.g. the "you" / station-name tags. An empty fg
+// (the terminal theme has no page color) falls back to black on the fill.
 func chip(text, fg, bg string) string {
+	if fg == "" {
+		fg = "0"
+	}
 	return lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color(fg)).Background(lipgloss.Color(bg)).Render(" " + text + " ")
+}
+
+// filled is text set on an accent fill, like a block cursor. The terminal
+// theme has no page color to put on it, so it uses reverse video instead.
+func (s Styles) filled(text, color string) string {
+	if s.T.Host {
+		return fgStyle(color).Reverse(true).Render(text)
+	}
+	return lipgloss.NewStyle().Foreground(lipgloss.Color(s.T.Bg)).Background(lipgloss.Color(color)).Render(text)
 }
 
 // box draws a rounded frame of total width w around content.

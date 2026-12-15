@@ -2093,16 +2093,35 @@ func TestSessionResetFrameClearsAndReloads(t *testing.T) {
 	}
 }
 
-func TestCtrlYTogglesSelectMode(t *testing.T) {
-	a := testApp(100, 30)
-	a.splash = false
-	if cmd := a.key(tea.KeyMsg{Type: tea.KeyCtrlY}); cmd == nil || !a.selecting {
-		t.Fatalf("ctrl+y should enter select mode and release the mouse")
+// The terminal theme leaves the page to the terminal (so its background and
+// transparency show through) and colors only from the terminal's palette.
+func TestTerminalThemeUsesTheHostColors(t *testing.T) {
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	st := NewStyles("terminal")
+	if !st.T.Host {
+		t.Fatal(`"terminal" should select the host theme`)
 	}
-	if v := a.View(); !strings.Contains(v, "select mode") {
-		t.Fatalf("select mode should be shown in the footer:\n%s", v)
+	m := newChat(api.New("http://127.0.0.1:1", ""), st, api.Station{ID: 1, Name: "alpha", Color: "#34C759", Reachable: true}, 0, 1)
+	defer m.Close()
+	m.resize(70, 30)
+	m.state.AddLocalUserTurn("u1", "hello")
+	for _, raw := range []string{
+		`{"type":"msg","messageID":"a1","role":"assistant"}`,
+		`{"type":"part","messageID":"a1","partID":"p1","kind":"text","text":"some ` + "`code`" + ` and:\n` + "```go" + `\nx := 1\n` + "```" + `"}`,
+	} {
+		e, _ := chat.ParseEvent([]byte(raw))
+		m.state.Apply(e)
 	}
-	if cmd := a.key(tea.KeyMsg{Type: tea.KeyCtrlY}); cmd == nil || a.selecting {
-		t.Fatalf("second ctrl+y should leave select mode and re-capture the mouse")
+	m.dirty = true
+	out := st.Paint(m.View(), 70, 30)
+	// Strip the station chip, which keeps the station's own color.
+	out = strings.ReplaceAll(out, chip(m.station.Name, st.T.Bg, m.station.Color), "")
+	for _, seq := range ansi.FindAllString(out, -1) {
+		if strings.Contains(seq, "48;") || strings.Contains(seq, ";2;") || strings.HasPrefix(seq, "\x1b[38;2") {
+			t.Fatalf("terminal theme emitted a background or truecolor sequence %q", seq)
+		}
+	}
+	if !strings.Contains(ansi.ReplaceAllString(out, ""), "hello") {
+		t.Fatal("transcript missing")
 	}
 }

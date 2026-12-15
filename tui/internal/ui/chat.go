@@ -886,7 +886,7 @@ func (m *chatModel) resetQuestion() {
 
 func (m *chatModel) applyStyles() {
 	s := m.st
-	fg := func(c string) lipgloss.Style { return lipgloss.NewStyle().Foreground(lipgloss.Color(c)) }
+	fg := fgStyle
 	for _, st := range []*textarea.Style{&m.ta.FocusedStyle, &m.ta.BlurredStyle} {
 		st.Base = lipgloss.NewStyle()
 		st.CursorLine = lipgloss.NewStyle()
@@ -1040,7 +1040,11 @@ func fit(s string, w, h int) string {
 func (m *chatModel) panelLine(rail, text string) string {
 	t := m.st.T
 	seg := func(txt, fg string) string {
-		return lipgloss.NewStyle().Background(lipgloss.Color(t.Panel)).Foreground(lipgloss.Color(fg)).Render(txt)
+		st := fgStyle(fg)
+		if t.Panel != "" { // the terminal theme has no panel: just the rail
+			st = st.Background(lipgloss.Color(t.Panel))
+		}
+		return st.Render(txt)
 	}
 	pad := max(0, m.w-1-lipgloss.Width(rail)-lipgloss.Width(text))
 	return " " + seg(rail, t.Accent) + seg(text+strings.Repeat(" ", pad), t.Text)
@@ -1551,7 +1555,6 @@ var keyHelp = []struct{ key, desc string }{
 	{"alt+c/r/k/d", "compact · reset · kill · delete"},
 	{"alt+enter", "newline (also ctrl+j)"},
 	{"pgup/pgdn", "scroll (also ctrl+u/d)"},
-	{"ctrl+y", "select mode: copy text with the mouse"},
 	{"home/end", "top/bottom (empty box)"},
 	{"tab", "complete a /command"},
 	{"ctrl+q", "quit (also ctrl+c)"},
@@ -1676,9 +1679,7 @@ func (m *chatModel) inputView() string {
 	lines := strings.Split(view, "\n")
 	width := lipgloss.Width(lines[0])
 	rs := []rune(g)
-	cursor := lipgloss.NewStyle().
-		Foreground(lipgloss.Color(s.T.Bg)).Background(lipgloss.Color(s.T.Accent)).
-		Render(string(rs[0]))
+	cursor := s.filled(string(rs[0]), s.T.Accent)
 	first := s.Primary.Bold(true).Render("❯ ") + s.Text.Render(m.ta.Value()) + cursor + s.Muted.Render(string(rs[1:]))
 	if pad := width - lipgloss.Width(first); pad > 0 {
 		first += strings.Repeat(" ", pad)

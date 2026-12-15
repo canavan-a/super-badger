@@ -15,7 +15,8 @@ import (
 // There is deliberately no default server: until one is set the TUI shows a
 // welcome page rather than guessing a URL and failing.
 
-var ThemeNames = []string{"harbor", "dark", "slate", "ember", "light", "sepia"}
+// "terminal" uses the terminal's own colors and background (see ui.hostTheme).
+var ThemeNames = []string{"harbor", "dark", "slate", "ember", "light", "sepia", "terminal"}
 
 type Config struct {
 	ServerURL     string `json:"server_url"`

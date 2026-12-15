@@ -49,10 +49,6 @@ type App struct {
 	splash     bool // showing the launch art until a key is pressed
 	splashN    int  // animation frame counter for the splash
 
-	// selecting releases the mouse to the terminal so text can be selected
-	// and copied natively; scrolling and clicking come back when it's off.
-	selecting bool
-
 	// Keys are ignored until this time. Terminals can deliver stray input at
 	// startup (query replies, the Enter that launched us), and an "any key"
 	// splash would otherwise be dismissed before it is ever seen.
@@ -362,14 +358,6 @@ func (a *App) key(k tea.KeyMsg) tea.Cmd {
 		a.shutdown()
 		return tea.Quit
 	}
-	if k.String() == "ctrl+y" {
-		a.selecting = !a.selecting
-		if a.selecting {
-			return tea.DisableMouse
-		}
-		a.toast, a.toastAt = "select mode off: mouse scrolling is back", time.Now()
-		return tea.EnableMouseCellMotion
-	}
 	if a.sub != nil {
 		var c tea.Cmd
 		a.sub, c = a.sub.Update(k)
@@ -666,9 +654,7 @@ func (a *App) View() string {
 		body, hint = a.welcome(), "g settings · r retry · ctrl+q quit"
 	}
 	foot := ""
-	if a.selecting {
-		foot = a.st.Primary.Render("● select mode: drag to select and copy with your terminal · ctrl+y to leave")
-	} else if a.toast != "" && time.Since(a.toastAt) < 8*time.Second {
+	if a.toast != "" && time.Since(a.toastAt) < 8*time.Second {
 		foot = a.st.Primary.Render("● " + strings.TrimPrefix(a.toast, "● "))
 	}
 	return a.st.Paint(a.frame(body, foot, hint), a.w, a.h)
