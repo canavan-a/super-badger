@@ -1168,7 +1168,7 @@ func (m *chatModel) renderPart(p *chat.Part, wrap lipgloss.Style) string {
 		if !m.showThink {
 			return m.st.Muted.Render("· thinking  (/show to expand)")
 		}
-		return m.st.Muted.Italic(true).Render(wrap.Render(p.Text))
+		return m.st.Soft.Italic(true).Render(wrap.Render(p.Text))
 	case chat.KindTool:
 		icon := map[string]string{"pending": "○", "running": "◔", "completed": "●", "error": "✗"}[p.Status]
 		st := m.st.Soft

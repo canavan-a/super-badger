@@ -44,12 +44,12 @@ var hostTheme = Theme{
 }
 
 var themes = map[string]Theme{
-	"harbor": {"harbor", "#101422", "#1a2140", "#3a4e80", "#5a6c9c", "#6e84b8", "#c4deff", "#aafffa", "#ff7a90", "#7ee6b0", "#0b0e1a", false},
-	"dark":   {"dark", "#0d1117", "#161b22", "#30363d", "#6e7681", "#8b949e", "#e6edf3", "#2f81f7", "#f85149", "#3fb950", "#161b22", false},
-	"slate":  {"slate", "#1e2530", "#262e3b", "#3c4757", "#6b7a90", "#93a0b3", "#dde3ea", "#5aa9e6", "#ef6a6a", "#6fcf97", "#232b37", false},
-	"ember":  {"ember", "#050403", "#0c0908", "#3a2620", "#6a5045", "#8a6c5f", "#e8d9d0", "#e0703c", "#c93a3a", "#4f9e70", "#0c0908", false},
-	"light":  {"light", "#ffffff", "#eef2f7", "#d0d7de", "#8c959f", "#57606a", "#1b1f24", "#0969da", "#cf222e", "#1a7f37", "#f6f8fa", false},
-	"sepia":  {"sepia", "#f4ecd8", "#e8dcc0", "#d8c6a0", "#a39373", "#7a6a4d", "#3b2f1e", "#a0651b", "#a13c2c", "#4e7c3a", "#ece0c6", false},
+	"harbor": {"harbor", "#101422", "#1a2140", "#3a4e80", "#7f94bf", "#9ab2dc", "#c4deff", "#aafffa", "#ff7a90", "#7ee6b0", "#0b0e1a", false},
+	"dark":   {"dark", "#0d1117", "#161b22", "#30363d", "#8a929c", "#a6afb8", "#e6edf3", "#2f81f7", "#f85149", "#3fb950", "#161b22", false},
+	"slate":  {"slate", "#1e2530", "#262e3b", "#3c4757", "#98a3b3", "#b8c2cf", "#dde3ea", "#5aa9e6", "#ef6a6a", "#6fcf97", "#232b37", false},
+	"ember":  {"ember", "#050403", "#0c0908", "#3a2620", "#9d877d", "#b9a398", "#e8d9d0", "#e0703c", "#c93a3a", "#4f9e70", "#0c0908", false},
+	"light":  {"light", "#ffffff", "#eef2f7", "#d0d7de", "#5c636b", "#464d56", "#1b1f24", "#0969da", "#cf222e", "#1a7f37", "#f6f8fa", false},
+	"sepia":  {"sepia", "#f4ecd8", "#e8dcc0", "#d8c6a0", "#64563f", "#4e402c", "#3b2f1e", "#a0651b", "#a13c2c", "#4e7c3a", "#ece0c6", false},
 }
 
 type Styles struct {
@@ -80,7 +80,7 @@ func NewStyles(name string) Styles {
 			T:       t,
 			Text:    lipgloss.NewStyle(),
 			Muted:   fg(t.Muted),
-			Soft:    lipgloss.NewStyle().Faint(true),
+			Soft:    lipgloss.NewStyle(), // faint read as too dim: secondary text is the default color
 			Primary: fg(t.Accent),
 			Danger:  fg(t.Danger),
 			Success: fg(t.Success),

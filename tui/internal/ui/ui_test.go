@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -2123,5 +2124,82 @@ func TestTerminalThemeUsesTheHostColors(t *testing.T) {
 	}
 	if !strings.Contains(ansi.ReplaceAllString(out, ""), "hello") {
 		t.Fatal("transcript missing")
+	}
+}
+
+// Secondary text has to stay clearly readable: Muted well over WCAG AA 4.5:1
+// against the page, and Soft a clear step above it.
+func TestSecondaryTextIsReadable(t *testing.T) {
+	lum := func(h string) float64 {
+		r, g, b := rgb(h)
+		c := func(x int) float64 {
+			f := float64(x) / 255
+			if f <= 0.03928 {
+				return f / 12.92
+			}
+			return math.Pow((f+0.055)/1.055, 2.4)
+		}
+		return 0.2126*c(r) + 0.7152*c(g) + 0.0722*c(b)
+	}
+	contrast := func(a, b string) float64 {
+		x, y := lum(a), lum(b)
+		return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+	}
+	for name, th := range themes {
+		if c := contrast(th.Bg, th.Muted); c < 5.8 {
+			t.Errorf("%s: muted contrast %.2f, want >= 5.8", name, c)
+		}
+		if c := contrast(th.Bg, th.Soft); c < 8 {
+			t.Errorf("%s: soft contrast %.2f, want >= 8", name, c)
+		}
+	}
+}
+
+// Under the terminal theme the logo is drawn with no page: the art's navy
+// background becomes the terminal's own, and only the picture is colored.
+func TestTerminalThemeSplashHasNoPage(t *testing.T) {
+	for _, art := range []*splashArtT{fullSplash, compactSplash} {
+		for _, n := range []int{0, 7, blinkFrames, 40} {
+			drawn := 0
+			for y, row := range art.forTheme(hostTheme).frame(n) {
+				clear := clearSplashPage(row)
+				if lipgloss.Width(clear) != lipgloss.Width(row) {
+					t.Fatalf("frame %d row %d: width %d, want %d", n, y, lipgloss.Width(clear), lipgloss.Width(row))
+				}
+				for _, s := range splashSGR.FindAllStringSubmatch(clear, -1) {
+					// Neither the page nor its dark outline may be drawn, as a
+					// cell background or as a glyph's color (inverted letters).
+					if nearPage(s[2] + ";" + s[3] + ";" + s[4]) {
+						t.Fatalf("frame %d row %d still draws the page color: %q", n, y, s[0])
+					}
+				}
+				drawn += strings.Count(clear, "\x1b[38;2;")
+			}
+			if drawn < 100 {
+				t.Fatalf("frame %d: only %d colored cells left, the picture is gone", n, drawn)
+			}
+		}
+	}
+}
+
+func TestInvertGlyphCoversTheOtherCells(t *testing.T) {
+	for p := 1; p <= 62; p++ {
+		if p == 21 || p == 42 {
+			continue
+		}
+		g := sextantGlyph(p)
+		if q, ok := sextantBits(g); !ok || q != p {
+			t.Fatalf("sextant %d round-trips to %d", p, q)
+		}
+	}
+	for in, want := range map[string]string{
+		"🬎": "🬭", // top two rows ↔ bottom row
+		"🬀": "🬻", // top-left only ↔ all but top-left
+		"🬕": "🬦", // pattern 23 (both top, mid-left, bottom-left) ↔ 40
+		"▌": "▐", "▀": "▄",
+	} {
+		if got, ok := invertGlyph(in); !ok || got != want {
+			t.Errorf("invertGlyph(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

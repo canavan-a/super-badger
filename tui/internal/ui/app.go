@@ -723,6 +723,9 @@ func (a *App) splashView() string {
 		lines = append(lines, "")
 	}
 	for _, l := range art.forTheme(a.st.T).frame(a.splashN) {
+		if a.st.T.Host {
+			l = clearSplashPage(l)
+		}
 		lines = append(lines, pad+l)
 	}
 	return a.st.Paint(strings.Join(lines, "\n"), a.w, a.h)

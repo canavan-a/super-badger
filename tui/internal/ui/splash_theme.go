@@ -154,3 +154,105 @@ func (a *splashArtT) forTheme(t Theme) *splashSet {
 	a.sets[t.Name] = s
 	return s
 }
+
+// clearSplashPage makes one rendered splash row see-through, for the
+// terminal theme: the art's page color, its dark outline and the shades
+// blended between them become the terminal's own background, so only the
+// picture itself is drawn. A cell whose glyph is drawn in the page color on
+// a colored background (an inverted ▀, ▌ or sextant) is redrawn as the
+// opposite glyph in that color, so each half keeps its pixels.
+func clearSplashPage(row string) string {
+	var b strings.Builder
+	fg, bg := splashBG, splashBG
+	for _, m := range splashCell.FindAllStringSubmatch(row, -1) {
+		for _, s := range splashSGR.FindAllStringSubmatch(m[1], -1) {
+			if s[1] == "38" {
+				fg = s[2] + ";" + s[3] + ";" + s[4]
+			} else {
+				bg = s[2] + ";" + s[3] + ";" + s[4]
+			}
+		}
+		r, fgPage, bgPage := m[2], nearPage(fg), nearPage(bg)
+		inv, invOK := invertGlyph(r)
+		switch {
+		case (fgPage || r == " ") && bgPage:
+			b.WriteString("\x1b[0m ")
+		case bgPage:
+			b.WriteString("\x1b[0m\x1b[38;2;" + fg + "m" + r)
+		case fgPage && invOK:
+			b.WriteString("\x1b[0m\x1b[38;2;" + bg + "m" + inv)
+		default:
+			b.WriteString(splashSGRs(bg, fg) + r)
+		}
+	}
+	return b.String() + "\x1b[0m"
+}
+
+// nearPage reports whether an "r;g;b" color is background in the art: the
+// page itself, the dark navy outline drawn around the galleon (24;30;60) and
+// the shades blended between the two. On the art's own page they read as a
+// soft edge; on a see-through terminal they would be a dark halo.
+func nearPage(rgb string) bool {
+	v, ok := parseVec(rgb)
+	return ok && vlum(v) < 40
+}
+
+// invertGlyph returns the block glyph that covers exactly the cells r leaves
+// empty (▀ ↔ ▄, ▌ ↔ ▐, and each sextant to its complement).
+func invertGlyph(r string) (string, bool) {
+	switch r {
+	case "▀":
+		return "▄", true
+	case "▄":
+		return "▀", true
+	case "▌":
+		return "▐", true
+	case "▐":
+		return "▌", true
+	case "█":
+		return " ", true
+	}
+	if p, ok := sextantBits(r); ok {
+		return sextantGlyph(63 - p), true
+	}
+	return "", false
+}
+
+// Sextants (U+1FB00–U+1FB3B) are the 2×3 block patterns 1–62, numbered with
+// bit 0 top-left, 1 top-right, 2 middle-left ... 5 bottom-right, skipping the
+// two already in Unicode as half blocks: 21 (▌) and 42 (▐).
+func sextantBits(r string) (int, bool) {
+	rs := []rune(r)
+	if len(rs) != 1 || rs[0] < 0x1FB00 || rs[0] > 0x1FB3B {
+		return 0, false
+	}
+	p := int(rs[0]-0x1FB00) + 1
+	if p >= 21 {
+		p++
+	}
+	if p >= 42 {
+		p++
+	}
+	return p, true
+}
+
+func sextantGlyph(p int) string {
+	switch p {
+	case 0:
+		return " "
+	case 21:
+		return "▌"
+	case 42:
+		return "▐"
+	case 63:
+		return "█"
+	}
+	i := p - 1
+	if p > 21 {
+		i--
+	}
+	if p > 42 {
+		i--
+	}
+	return string(rune(0x1FB00 + i))
+}
