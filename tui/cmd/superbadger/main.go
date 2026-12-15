@@ -7,9 +7,17 @@ import (
 	"os"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/muesli/termenv"
 
 	"superbadger-tui/internal/config"
 	"superbadger-tui/internal/ui"
+)
+
+const (
+	// Save the mode first and restore it after, rather than forcing it off:
+	// some terminals (VTE) have it on by default.
+	altScrollOn  = "\x1b[?1007s\x1b[?1007h"
+	altScrollOff = "\x1b[?1007r"
 )
 
 func main() {
@@ -30,8 +38,27 @@ func main() {
 	// Flags apply to this run only; they are never written to the config file.
 	cfg.Override(*server, *token, *noSplash)
 
+	// Ask the terminal for its default text and page colors (OSC 10/11) for
+	// the "terminal" theme's dim shades. Done before the program owns the
+	// terminal; termenv fences the query with a cursor report every terminal
+	// answers, and skips it under tmux/screen, so this doesn't stall.
+	out := termenv.NewOutput(os.Stdout)
+	if fg, ok := out.ForegroundColor().(termenv.RGBColor); ok {
+		if bg, ok := out.BackgroundColor().(termenv.RGBColor); ok {
+			ui.SetHostColors(string(fg), string(bg))
+		}
+	}
+
+	// The mouse is deliberately not captured, so the terminal keeps native
+	// highlight, copy and paste. For the wheel, ask for alternate scroll mode
+	// (DECSET 1007): on the full screen, terminals that support it send wheel
+	// turns as up/down arrows, which scroll the chat. Terminals without it
+	// ignore the request; the keyboard still scrolls.
+	fmt.Fprint(os.Stdout, altScrollOn)
 	p := tea.NewProgram(ui.New(cfg), tea.WithAltScreen(), tea.WithReportFocus())
-	if _, err := p.Run(); err != nil {
+	_, err = p.Run()
+	fmt.Fprint(os.Stdout, altScrollOff)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "superbadger:", err)
 		os.Exit(1)
 	}

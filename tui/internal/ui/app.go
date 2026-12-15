@@ -193,6 +193,14 @@ func (a *App) currentID() uint {
 }
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if isCtrlShiftC(msg) {
+		// Copies the input box's selection (kitty passes the key on only when
+		// it has no mouse selection of its own to copy: see copy_or_noop).
+		if a.chat != nil && a.sub == nil && !a.splash {
+			a.chat.copySelection()
+		}
+		return a, nil
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.w, a.h = msg.Width, msg.Height
@@ -293,7 +301,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case tea.KeyMsg:
-		return a, a.key(msg)
+		cmd := a.key(msg)
+		if a.chat != nil {
+			a.chat.saveDraftIfChanged() // typed, pasted, sent or cut: keep the box on disk
+		}
+		return a, cmd
 	}
 
 	// Everything else is routed by owner.

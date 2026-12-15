@@ -117,12 +117,15 @@ type chatModel struct {
 	queueRows []queueRow
 	vpTop     int // screen row the transcript viewport starts on
 
-	vp        viewport.Model
-	ta        textarea.Model
-	stick     bool
-	dirty     bool
-	showTools bool
-	showThink bool
+	vp         viewport.Model
+	ta         textarea.Model
+	selAnchor  *taPos            // keyboard selection in ta: where it started (see selection.go)
+	savedDraft string            // the draft as last stored in drafts.json (see drafts.go)
+	pastes     map[string]string // collapsed big pastes: chip text -> pasted text (see pastes.go)
+	stick      bool
+	dirty      bool
+	showTools  bool
+	showThink  bool
 
 	dps        []api.DataPoint
 	compacting bool
@@ -174,6 +177,9 @@ func newChat(c *api.Client, st Styles, s api.Station, idx, total int) *chatModel
 	ta.SetHeight(3)
 	ta.CharLimit = 0
 	ta.KeyMap.InsertNewline = key.NewBinding(key.WithKeys("alt+enter", "ctrl+j"))
+	// ctrl+a selects the whole draft (selection.go); home still goes to the
+	// line start.
+	ta.KeyMap.LineStart = key.NewBinding(key.WithKeys("home"))
 	// Word jumps: the textarea only binds alt+←/→ and alt+b/f. Most terminals
 	// (kitty, alacritty, foot, gnome-terminal, Windows Terminal...) send ctrl+←/→
 	// for "jump a word", so those are added.
@@ -188,6 +194,7 @@ func newChat(c *api.Client, st Styles, s api.Station, idx, total int) *chatModel
 		stick: true, dirty: true, showTools: true, showThink: true, qSel: map[int]bool{}, qInput: qi,
 	}
 	m.applyStyles()
+	m.restoreDraft()
 	m.conn = ws.Dial(c.WSURL(fmt.Sprintf("/stations/%d/ws", s.ID)))
 	return m
 }
@@ -196,7 +203,10 @@ func (m *chatModel) Init() tea.Cmd {
 	return tea.Batch(m.waitFrame(), m.flushTick(), m.pollTick(), m.fetchHistory(""), m.fetchTop(), textarea.Blink)
 }
 
-func (m *chatModel) Close() { m.conn.Close() }
+func (m *chatModel) Close() {
+	m.saveDraftIfChanged()
+	m.conn.Close()
+}
 
 func (m *chatModel) waitFrame() tea.Cmd {
 	conn, gen := m.conn, m.gen
@@ -223,6 +233,10 @@ func (m *chatModel) pollTick() tea.Cmd {
 // server cache can be several MB of tool output, so opening a station only
 // pulls the newest page; older ones follow on scroll-up (see loadOlder).
 const historyPageSize = 5
+
+// arrowScroll is how many lines one up/down scrolls the transcript. Terminals
+// send a few of these per wheel notch, so this stays small.
+const arrowScroll = 2
 
 func (m *chatModel) fetchHistory(before string) tea.Cmd {
 	c, id, gen, seq := m.client, m.station.ID, m.gen, m.histSeq
@@ -610,6 +624,14 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 	if q := m.state.PendingQuestion; q != nil {
 		return m.questionKey(q, k)
 	}
+	// Selection first (typing or pasting over one deletes it), then paste
+	// chips (a big paste collapses; a chip is deleted/stepped over whole).
+	if cmd, done := m.selectionKey(k); done {
+		return cmd
+	}
+	if cmd, done := m.pasteKey(k); done {
+		return cmd
+	}
 
 	switch s {
 	case "tab":
@@ -645,7 +667,7 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 	case "enter":
-		text := strings.TrimSpace(m.ta.Value())
+		text := strings.TrimSpace(m.expandPastes(m.ta.Value())) // chips back to the pasted text
 		if text == "" {
 			return nil
 		}
@@ -671,6 +693,21 @@ func (m *chatModel) key(k tea.KeyMsg) tea.Cmd {
 			m.vp.GotoTop()
 		} else {
 			m.vp.GotoBottom()
+		}
+		m.stick = m.vp.AtBottom()
+		return m.loadOlder()
+	case "up", "down":
+		// Scroll the transcript unless there's a multi-line draft to move
+		// around in. This is also the mouse wheel: the mouse is left to the
+		// terminal (for native selection), which turns wheel turns into
+		// up/down on our full screen (alternate scroll mode, see main).
+		if m.ta.LineCount() > 1 {
+			break
+		}
+		if s == "up" {
+			m.vp.ScrollUp(arrowScroll)
+		} else {
+			m.vp.ScrollDown(arrowScroll)
 		}
 		m.stick = m.vp.AtBottom()
 		return m.loadOlder()
@@ -1554,9 +1591,12 @@ var keyHelp = []struct{ key, desc string }{
 	{"ctrl+o", "show or hide tool calls"},
 	{"alt+c/r/k/d", "compact · reset · kill · delete"},
 	{"alt+enter", "newline (also ctrl+j)"},
-	{"pgup/pgdn", "scroll (also ctrl+u/d)"},
+	{"↑/↓ · wheel", "scroll (pgup/pgdn, ctrl+u/d for more)"},
 	{"home/end", "top/bottom (empty box)"},
 	{"tab", "complete a /command"},
+	{"shift+arrows", "select in the box (ctrl+shift+←/→ by word)"},
+	{"ctrl+a", "select the whole box"},
+	{"ctrl+shift+c", "copy the box selection (ctrl+x cuts)"},
 	{"ctrl+q", "quit (also ctrl+c)"},
 }
 
@@ -1670,6 +1710,9 @@ func (m *chatModel) completeSlash() bool {
 // typed text. The textarea has no notion of ghost text, so the first line is
 // drawn here (cursor on the first ghost character) and the rest is its own.
 func (m *chatModel) inputView() string {
+	if m.hasSelection() || m.hasChips() {
+		return m.drawInput()
+	}
 	view := m.ta.View()
 	g := m.ghost()
 	if g == "" {

@@ -1,7 +1,9 @@
 package ui
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -156,6 +158,7 @@ func TestMain(m *testing.M) {
 	}
 	os.Setenv("HOME", dir)
 	os.Setenv("XDG_CONFIG_HOME", dir)
+	draftsOn = false // per-test only: see TestDraftSurvivesReopening
 	code := m.Run()
 	os.RemoveAll(dir)
 	os.Exit(code)
@@ -2201,5 +2204,467 @@ func TestInvertGlyphCoversTheOtherCells(t *testing.T) {
 		if got, ok := invertGlyph(in); !ok || got != want {
 			t.Errorf("invertGlyph(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Up/down (which is also the mouse wheel, via alternate scroll mode) scroll
+// the transcript, except inside a multi-line draft where they move the cursor.
+func TestArrowsScrollTheTranscript(t *testing.T) {
+	m := newChat(api.New("http://127.0.0.1:1", ""), NewStyles("harbor"), api.Station{ID: 1, Name: "alpha", Reachable: true}, 0, 1)
+	defer m.Close()
+	m.resize(70, 20)
+	for i := 0; i < 30; i++ {
+		m.state.AddLocalUserTurn(fmt.Sprintf("u%d", i), fmt.Sprintf("message number %d", i))
+	}
+	m.dirty = true
+	m.View()
+	m.vp.GotoBottom()
+	bottom := m.vp.YOffset
+	if bottom == 0 {
+		t.Fatal("transcript should be taller than the view")
+	}
+
+	m.key(tea.KeyMsg{Type: tea.KeyUp})
+	if m.vp.YOffset != bottom-arrowScroll {
+		t.Fatalf("up: offset %d, want %d", m.vp.YOffset, bottom-arrowScroll)
+	}
+	if m.stick {
+		t.Fatal("scrolled up: should stop following new output")
+	}
+	m.key(tea.KeyMsg{Type: tea.KeyDown})
+	if m.vp.YOffset != bottom || !m.stick {
+		t.Fatalf("down: offset %d, want %d and following again", m.vp.YOffset, bottom)
+	}
+
+	m.ta.SetValue("line one\nline two")
+	m.key(tea.KeyMsg{Type: tea.KeyUp})
+	if m.vp.YOffset != bottom {
+		t.Fatal("up in a multi-line draft should not scroll")
+	}
+	if m.ta.Line() != 0 {
+		t.Fatalf("up in a multi-line draft should move to line 0, at %d", m.ta.Line())
+	}
+}
+
+func selChat(t *testing.T) *chatModel {
+	t.Helper()
+	m := newChat(api.New("http://127.0.0.1:1", ""), NewStyles("harbor"), api.Station{ID: 1, Name: "alpha", Reachable: true}, 0, 1)
+	t.Cleanup(m.Close)
+	m.resize(60, 24)
+	return m
+}
+
+func press(m *chatModel, keys ...tea.KeyMsg) {
+	for _, k := range keys {
+		m.key(k)
+	}
+}
+
+var (
+	kShiftLeft  = tea.KeyMsg{Type: tea.KeyShiftLeft}
+	kShiftRight = tea.KeyMsg{Type: tea.KeyShiftRight}
+	kShiftUp    = tea.KeyMsg{Type: tea.KeyShiftUp}
+	kShiftHome  = tea.KeyMsg{Type: tea.KeyShiftHome}
+)
+
+func TestShiftArrowsSelectInTheInput(t *testing.T) {
+	m := selChat(t)
+	m.ta.SetValue("hello world")
+	press(m, kShiftLeft, kShiftLeft, kShiftLeft, kShiftLeft, kShiftLeft)
+	if got := m.selectedText(); got != "world" {
+		t.Fatalf("selected %q, want world", got)
+	}
+	press(m, kShiftRight)
+	if got := m.selectedText(); got != "orld" {
+		t.Fatalf("shrunk selection %q, want orld", got)
+	}
+	// Typing replaces the selection.
+	press(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("X")})
+	if v := m.ta.Value(); v != "hello wX" {
+		t.Fatalf("after typing over: %q", v)
+	}
+	if m.hasSelection() {
+		t.Fatal("typing should end the selection")
+	}
+
+	// By word, then to the line start; backspace deletes.
+	m.ta.SetValue("one two three")
+	press(m, tea.KeyMsg{Type: tea.KeyCtrlShiftLeft})
+	if got := m.selectedText(); got != "three" {
+		t.Fatalf("word select %q, want three", got)
+	}
+	press(m, kShiftHome)
+	if got := m.selectedText(); got != "one two three" {
+		t.Fatalf("shift+home %q", got)
+	}
+	press(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if v := m.ta.Value(); v != "" {
+		t.Fatalf("backspace should delete the selection, left %q", v)
+	}
+
+	// A plain arrow drops the selection without editing.
+	m.ta.SetValue("abc")
+	press(m, kShiftLeft, tea.KeyMsg{Type: tea.KeyLeft})
+	if m.hasSelection() || m.ta.Value() != "abc" {
+		t.Fatalf("plain arrow: selection %v, value %q", m.hasSelection(), m.ta.Value())
+	}
+}
+
+func TestShiftUpSelectsAcrossLines(t *testing.T) {
+	m := selChat(t)
+	m.ta.SetValue("first line\nsecond")
+	press(m, kShiftUp)
+	if got := m.selectedText(); got != "line\nsecond" {
+		t.Fatalf("shift+up selected %q", got)
+	}
+	press(m, kShiftUp) // already on the first line: extends to its start
+	if got := m.selectedText(); got != "first line\nsecond" {
+		t.Fatalf("second shift+up selected %q", got)
+	}
+	press(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("new")})
+	if v := m.ta.Value(); v != "new" {
+		t.Fatalf("typing over a multi-line selection left %q", v)
+	}
+	// The cursor ends up after the typed text, on the one remaining line.
+	if p := m.cursorPos(); p != (taPos{0, 3}) {
+		t.Fatalf("cursor at %+v", p)
+	}
+}
+
+// msgRecorder keeps the first input message a Program delivers, then quits.
+type msgRecorder struct{ got tea.Msg }
+
+func (r *msgRecorder) Init() tea.Cmd { return nil }
+func (r *msgRecorder) View() string  { return "" }
+func (r *msgRecorder) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.WindowSizeMsg:
+		return r, nil
+	}
+	if r.got == nil {
+		r.got = msg
+	}
+	return r, tea.Quit
+}
+
+// kittyCtrlShiftC is what Bubble Tea itself makes of the bytes kitty sends
+// for ctrl+shift+c when copy_or_noop passes it on (kitty's own encoder gives
+// CSI 99;6u), read through a real Program's input reader.
+func kittyCtrlShiftC(t *testing.T) tea.Msg {
+	t.Helper()
+	rec := &msgRecorder{}
+	p := tea.NewProgram(rec, tea.WithInput(strings.NewReader("\x1b[99;6u")), tea.WithOutput(io.Discard),
+		tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	go func() { time.Sleep(3 * time.Second); p.Kill() }()
+	if _, err := p.Run(); err != nil && rec.got == nil {
+		t.Fatalf("program: %v", err)
+	}
+	if rec.got == nil {
+		t.Fatal("no message for the key")
+	}
+	return rec.got
+}
+
+func TestCtrlShiftCCopiesTheSelection(t *testing.T) {
+	csc := kittyCtrlShiftC(t)
+	if !isCtrlShiftC(csc) {
+		t.Fatalf("kitty's ctrl+shift+c (%T %v) not recognised", csc, csc)
+	}
+	if isCtrlShiftC(tea.KeyMsg{Type: tea.KeyCtrlC}) {
+		t.Fatal("plain ctrl+c is not ctrl+shift+c")
+	}
+
+	var clip bytes.Buffer
+	old := clipboardOut
+	clipboardOut = &clip
+	defer func() { clipboardOut = old }()
+
+	a := testApp(80, 24)
+	a.splash = false
+	a.stations = []api.Station{{ID: 1, Name: "alpha", Reachable: true}}
+	a.chat = newChat(a.client, a.st, a.stations[0], 0, 1)
+	defer a.chat.Close()
+	a.chat.resize(78, 20)
+	a.chat.ta.SetValue("copy me")
+	a.chat.key(kShiftHome)
+
+	a.Update(csc)
+	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("copy me")) + "\a"
+	if clip.String() != want {
+		t.Fatalf("clipboard got %q, want %q", clip.String(), want)
+	}
+	if a.chat.ta.Value() != "copy me" || !a.chat.hasSelection() {
+		t.Fatal("copy should leave the draft and selection alone")
+	}
+
+	// ctrl+c never copies: it quits, selection or not.
+	clip.Reset()
+	cmd := a.key(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if cmd == nil || clip.Len() != 0 {
+		t.Fatal("ctrl+c should quit and copy nothing")
+	}
+	if _, quit := cmd().(tea.QuitMsg); !quit {
+		t.Fatal("ctrl+c should quit")
+	}
+
+	a.chat.key(tea.KeyMsg{Type: tea.KeyCtrlX})
+	if a.chat.ta.Value() != "" {
+		t.Fatalf("ctrl+x should cut, left %q", a.chat.ta.Value())
+	}
+}
+
+// The highlighted box is drawn by us; it must wrap and show exactly the
+// text the textarea would, so selecting never makes the box jump.
+func TestSelectionViewWrapsLikeTheTextarea(t *testing.T) {
+	m := selChat(t)
+	for _, v := range []string{
+		"short",
+		"a much longer draft that has to wrap across the width of the input box at least once",
+		"line one\nline two is here",
+		"verylongwordwithoutanyspacesthatcannotwrapnicelyatallbecauseitisjustoneword end",
+	} {
+		m.selAnchor = nil
+		m.ta.SetValue(v)
+		want := strings.Split(ansi.ReplaceAllString(m.ta.View(), ""), "\n")
+		press(m, kShiftLeft)
+		if !m.hasSelection() {
+			t.Fatalf("%q: no selection", v)
+		}
+		got := strings.Split(ansi.ReplaceAllString(m.drawInput(), ""), "\n")
+		if len(got) != len(want) {
+			t.Fatalf("%q: %d rows, textarea has %d", v, len(got), len(want))
+		}
+		for i := range want {
+			if strings.TrimRight(got[i], " ") != strings.TrimRight(want[i], " ") {
+				t.Fatalf("%q row %d:\n got %q\nwant %q", v, i, got[i], want[i])
+			}
+			if lipgloss.Width(got[i]) != lipgloss.Width(want[i]) {
+				t.Errorf("%q row %d: width %d, textarea %d", v, i, lipgloss.Width(got[i]), lipgloss.Width(want[i]))
+			}
+		}
+	}
+}
+
+func TestCtrlASelectsTheWholeDraft(t *testing.T) {
+	m := selChat(t)
+	m.ta.SetValue("first line\nsecond line")
+	m.moveCursorTo(taPos{0, 3})
+	press(m, tea.KeyMsg{Type: tea.KeyCtrlA})
+	if got := m.selectedText(); got != "first line\nsecond line" {
+		t.Fatalf("ctrl+a selected %q", got)
+	}
+	press(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	if v := m.ta.Value(); v != "x" {
+		t.Fatalf("typing over select-all left %q", v)
+	}
+	m.ta.Reset()
+	press(m, tea.KeyMsg{Type: tea.KeyCtrlA})
+	if m.hasSelection() {
+		t.Fatal("ctrl+a on an empty box selects nothing")
+	}
+}
+
+// An unsent draft outlives the chat: closing (or just typing, for a killed
+// window) stores it, and reopening that station puts it back.
+func TestDraftSurvivesReopening(t *testing.T) {
+	draftsOn = true
+	defer func() { draftsOn = false }()
+	c := api.New("http://drafts.test", "")
+	st := api.Station{ID: 7, Name: "alpha", Reachable: true}
+
+	m := newChat(c, NewStyles("harbor"), st, 0, 1)
+	m.ta.SetValue("half-written thought\nsecond line")
+	m.Close()
+
+	m2 := newChat(c, NewStyles("harbor"), st, 0, 1)
+	defer m2.Close()
+	if v := m2.ta.Value(); v != "half-written thought\nsecond line" {
+		t.Fatalf("reopened draft %q", v)
+	}
+	other := newChat(c, NewStyles("harbor"), api.Station{ID: 8, Name: "beta"}, 0, 1)
+	defer other.Close()
+	if other.ta.Value() != "" {
+		t.Fatal("a draft belongs to its own station")
+	}
+
+	// Saved on each key through the app, so a killed terminal keeps it.
+	a := testApp(80, 24)
+	a.splash = false
+	a.client = c
+	a.stations = []api.Station{st}
+	a.chat = newChat(c, a.st, st, 0, 1)
+	a.chat.ta.Reset()
+	a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	if d := loadDraft(draftKey(c, 7)).Text; d != "x" {
+		t.Fatalf("draft on disk after a key: %q", d)
+	}
+	// Sending (or clearing) forgets it.
+	a.chat.ta.Reset()
+	a.chat.saveDraftIfChanged()
+	if d := loadDraft(draftKey(c, 7)).Text; d != "" {
+		t.Fatalf("cleared draft still stored: %q", d)
+	}
+	a.chat.Close()
+	if p, _ := draftsPath(); !strings.HasPrefix(p, os.Getenv("XDG_CONFIG_HOME")) {
+		t.Fatalf("tests must not touch the real config dir: %s", p)
+	}
+}
+
+func pasteMsg(s string) tea.KeyMsg {
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s), Paste: true}
+}
+
+// A big multi-line paste shows as one highlighted chip; the real text goes
+// out when the message is sent.
+func TestBigPasteCollapsesToAChip(t *testing.T) {
+	m := selChat(t)
+	big := "l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\nl10"
+	m.ta.SetValue("look at this: ")
+	press(m, pasteMsg(big), tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" thanks")})
+	if v := m.ta.Value(); v != "look at this: [pasted #1: 10 lines] thanks" {
+		t.Fatalf("box shows %q", v)
+	}
+	// Highlighted: the chip is drawn in its own style, not as plain text.
+	view := m.inputView()
+	if !strings.Contains(ansi.ReplaceAllString(view, ""), "[pasted #1: 10 lines]") {
+		t.Fatalf("chip not drawn:\n%s", view)
+	}
+	chipStyled := m.st.Primary.Bold(true).Background(lipgloss.Color(m.st.T.Panel)).Render("[")
+	if !strings.Contains(view, chipStyled) {
+		t.Fatal("chip is not highlighted")
+	}
+
+	// A short paste is just text.
+	press(m, pasteMsg("a\nb"))
+	if !strings.HasSuffix(m.ta.Value(), "thanksa\nb") {
+		t.Fatalf("short paste should go in as text: %q", m.ta.Value())
+	}
+
+	press(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if len(m.unsent) != 1 {
+		t.Fatalf("want one message sent, got %d", len(m.unsent))
+	}
+	if got, want := m.unsent[0].text, "look at this: "+big+" thanksa\nb"; got != want {
+		t.Fatalf("sent %q, want %q", got, want)
+	}
+	if m.hasChips() {
+		t.Fatal("sending should clear the pastes")
+	}
+}
+
+func TestPasteChipIsOneUnit(t *testing.T) {
+	m := selChat(t)
+	big := strings.Repeat("row\n", 6)
+	press(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x ")}, pasteMsg(big))
+	tok := pasteToken(1, 6)
+	if m.ta.Value() != "x "+tok {
+		t.Fatalf("box %q", m.ta.Value())
+	}
+	// Left from the end jumps the whole chip; right jumps back over it.
+	press(m, tea.KeyMsg{Type: tea.KeyLeft})
+	if p := m.cursorPos(); p.col != 2 {
+		t.Fatalf("left over chip: col %d, want 2", p.col)
+	}
+	press(m, tea.KeyMsg{Type: tea.KeyRight})
+	if p := m.cursorPos(); p.col != 2+len([]rune(tok)) {
+		t.Fatalf("right over chip: col %d", p.col)
+	}
+	// One backspace removes it all.
+	press(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.ta.Value() != "x " || m.hasChips() {
+		t.Fatalf("backspace left %q", m.ta.Value())
+	}
+	// Delete in front of a chip removes it too.
+	press(m, pasteMsg(big), tea.KeyMsg{Type: tea.KeyLeft}, tea.KeyMsg{Type: tea.KeyDelete})
+	if m.ta.Value() != "x " {
+		t.Fatalf("delete left %q", m.ta.Value())
+	}
+	// Two pastes get their own numbers; copying a selection expands them.
+	var clip bytes.Buffer
+	old := clipboardOut
+	clipboardOut = &clip
+	defer func() { clipboardOut = old }()
+	press(m, pasteMsg(big), pasteMsg(big))
+	if want := "x " + pasteToken(1, 6) + pasteToken(2, 6); m.ta.Value() != want {
+		t.Fatalf("two chips: %q", m.ta.Value())
+	}
+	press(m, tea.KeyMsg{Type: tea.KeyCtrlA})
+	m.copySelection()
+	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte("x "+big+big)) + "\a"
+	if clip.String() != want {
+		t.Fatal("copying a selection should copy the pasted text, not the chips")
+	}
+}
+
+func TestDraftKeepsItsPasteChips(t *testing.T) {
+	draftsOn = true
+	defer func() { draftsOn = false }()
+	c := api.New("http://chips.test", "")
+	st := api.Station{ID: 3, Name: "alpha", Reachable: true}
+	big := strings.Repeat("line\n", 8)
+
+	m := newChat(c, NewStyles("harbor"), st, 0, 1)
+	m.key(pasteMsg(big))
+	m.Close()
+
+	m2 := newChat(c, NewStyles("harbor"), st, 0, 1)
+	defer m2.Close()
+	if m2.ta.Value() != pasteToken(1, 8) || !m2.hasChips() {
+		t.Fatalf("reopened box %q, chips %v", m2.ta.Value(), m2.hasChips())
+	}
+	if m2.expandPastes(m2.ta.Value()) != big {
+		t.Fatal("reopened chip lost its pasted text")
+	}
+}
+
+// Word-delete keys (ctrl+w, which kitty's ctrl+backspace sends here, and
+// alt+backspace) take a chip out whole rather than its last word.
+func TestWordDeleteRemovesAWholeChip(t *testing.T) {
+	big := strings.Repeat("row\n", 7)
+	for _, k := range []tea.KeyMsg{{Type: tea.KeyCtrlW}, {Type: tea.KeyBackspace, Alt: true}} {
+		m := selChat(t)
+		press(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("see: ")}, pasteMsg(big), k)
+		if v := m.ta.Value(); v != "see: " {
+			t.Fatalf("%s after a chip left %q", k, v)
+		}
+	}
+	m := selChat(t)
+	press(m, pasteMsg(big), tea.KeyMsg{Type: tea.KeyHome}, tea.KeyMsg{Type: tea.KeyDelete, Alt: true})
+	if v := m.ta.Value(); v != "" {
+		t.Fatalf("alt+delete before a chip left %q", v)
+	}
+}
+
+// With the terminal's own colors known (here base16-hardhacker, whose color 8
+// is ~1.6:1 on its page), the terminal theme's dim text and borders are
+// readable blends of them instead of palette color 8; still no backgrounds.
+func TestTerminalThemeDerivesDimShadesFromTheHost(t *testing.T) {
+	defer func() { hostFG, hostBG = "", "" }()
+	SetHostColors("not a color", "#211e2a")
+	if NewStyles("terminal").T.Muted != "8" {
+		t.Fatal("without real host colors the palette fallback should stay")
+	}
+	SetHostColors("#e4dee9", "#211e2a")
+	st := NewStyles("terminal")
+	if c := contrastRatio("#211e2a", st.T.Muted); c < 4.5 {
+		t.Fatalf("muted %s contrast %.2f, want >= 4.5", st.T.Muted, c)
+	}
+	if c := contrastRatio("#211e2a", st.T.Border); c < 3 || c >= 4.5 {
+		t.Fatalf("border %s contrast %.2f, want 3..4.5", st.T.Border, c)
+	}
+	if m, s, x := contrastRatio("#211e2a", st.T.Muted), contrastRatio("#211e2a", st.T.Soft), contrastRatio("#211e2a", "#e4dee9"); !(m < s && s < x && s >= 5.5) {
+		t.Fatalf("want muted < soft (thinking, >= 5.5) < text, got %.2f / %.2f / %.2f", m, s, x)
+	}
+	if c := contrastRatio("#211e2a", st.T.Muted); c >= contrastRatio("#211e2a", "#e4dee9") {
+		t.Fatal("muted should stay dimmer than the text")
+	}
+	out := st.Paint(st.Muted.Render("tool title")+" "+st.Border.Render("│"), 40, 2)
+	for _, seq := range ansi.FindAllString(out, -1) {
+		if strings.Contains(seq, "48;") {
+			t.Fatalf("terminal theme painted a background: %q", seq)
+		}
+	}
+	if NewStyles("harbor").T.Muted != themes["harbor"].Muted {
+		t.Fatal("host colors must not touch the other themes")
 	}
 }

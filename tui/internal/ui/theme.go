@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,56 @@ type Theme struct {
 	// (ANSI numbers, "" for its default) and nothing paints a background, so
 	// the terminal's background, transparency and color scheme show through.
 	Host bool
+}
+
+// The terminal's own default text and page colors ("#rrggbb"), when it told us
+// at startup (SetHostColors). The terminal theme derives its dim shades from
+// them: palette color 8 ("bright black") is near-invisible in many schemes
+// (base16 puts its comment color there, ~1.6:1 on the page).
+var hostFG, hostBG string
+
+// SetHostColors records the terminal's default foreground and background, as
+// "#rrggbb"; anything else is ignored and the palette fallback stays.
+func SetHostColors(fg, bg string) {
+	if isHex(fg) && isHex(bg) {
+		hostFG, hostBG = fg, bg
+	}
+}
+
+func isHex(s string) bool {
+	if len(s) != 7 || s[0] != '#' {
+		return false
+	}
+	_, err := strconv.ParseUint(s[1:], 16, 32)
+	return err == nil
+}
+
+// contrastRatio is the WCAG contrast ratio of two "#rrggbb" colors.
+func contrastRatio(a, b string) float64 {
+	lum := func(h string) float64 {
+		r, g, bl := rgb(h)
+		c := func(x int) float64 {
+			f := float64(x) / 255
+			if f <= 0.03928 {
+				return f / 12.92
+			}
+			return math.Pow((f+0.055)/1.055, 2.4)
+		}
+		return 0.2126*c(r) + 0.7152*c(g) + 0.0722*c(bl)
+	}
+	x, y := lum(a), lum(b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+// towardContrast is the first blend from bg toward fg that reaches target
+// contrast against bg (fg itself if none does).
+func towardContrast(bg, fg string, target float64) string {
+	for t := 0.0; t <= 1; t += 0.01 {
+		if c := lerpHex(bg, fg, t); contrastRatio(bg, c) >= target {
+			return c
+		}
+	}
+	return fg
 }
 
 // hostTheme is the "terminal" theme. It is kept out of themes because
@@ -70,6 +121,14 @@ func NewStyles(name string) Styles {
 	t, ok := themes[name]
 	if name == hostTheme.Name {
 		t, ok = hostTheme, true
+		if hostFG != "" {
+			// Dim text and borders as blends of the terminal's own colors,
+			// readable on its page (text color stays the terminal default).
+			t.Muted = towardContrast(hostBG, hostFG, 4.5)
+			t.Border = towardContrast(hostBG, hostFG, 3)
+			// Thinking, tool names, status: between the dim shade and the text.
+			t.Soft = towardContrast(hostBG, hostFG, 5.5)
+		}
 	}
 	if !ok {
 		t = themes["harbor"]
@@ -80,7 +139,7 @@ func NewStyles(name string) Styles {
 			T:       t,
 			Text:    lipgloss.NewStyle(),
 			Muted:   fg(t.Muted),
-			Soft:    lipgloss.NewStyle(), // faint read as too dim: secondary text is the default color
+			Soft:    fgStyle(t.Soft), // a derived shade, or the default color if the terminal didn't say (faint was too dim)
 			Primary: fg(t.Accent),
 			Danger:  fg(t.Danger),
 			Success: fg(t.Success),
