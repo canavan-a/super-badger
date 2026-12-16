@@ -7,7 +7,7 @@ import React, {createContext, useContext, useEffect, useMemo, useState} from 're
 
 import {settingsStore} from './settings';
 
-export type ThemeName = 'light' | 'dark' | 'slate' | 'sepia' | 'ember';
+export type ThemeName = 'light' | 'dark' | 'slate' | 'sepia' | 'ember' | 'hacker' | 'nebula' | 'neon' | 'forest' | 'lavender';
 
 export interface Theme {
   name: ThemeName;
@@ -151,7 +151,139 @@ const ember: Theme = {
   inlineCodeBg: '#1c130f',
 };
 
-export const THEMES: Record<ThemeName, Theme> = {light, dark, slate, sepia, ember};
+// The desktop's Stylix scheme (base16 "Hardhacker", /etc/nixos/modules/desktop.nix):
+// dusky purple-grey page, lilac text, purple accent, mint success.
+const hacker: Theme = {
+  name: 'hacker',
+  bg: '#211e2a',
+  surface: '#2c2737',
+  surfaceAlt: '#352f43',
+  border: '#3f3951',
+  text: '#e4dee9',
+  textMuted: '#8a829e',
+  primary: '#bd93f9',
+  primaryText: '#211e2a',
+  danger: '#e965a5',
+  dangerBg: '#3a1f30',
+  success: '#b1f2a7',
+  bubbleUser: '#bd93f9',
+  bubbleUserText: '#211e2a',
+  bubbleAssistant: '#352f43',
+  bubbleAssistantText: '#e4dee9',
+  codeBg: '#2c2737',
+  codeBorder: '#3f3951',
+  codeText: '#f2e8f0',
+  inlineCodeBg: '#3f3951',
+};
+
+// Hardhacker's darker cousin: near-black violet page with its cyan as the accent.
+const nebula: Theme = {
+  name: 'nebula',
+  bg: '#0f0d16',
+  surface: '#17141f',
+  surfaceAlt: '#201c2b',
+  border: '#2e2840',
+  text: '#e2dcef',
+  textMuted: '#8079a0',
+  primary: '#7fdbe0',
+  primaryText: '#0f0d16',
+  danger: '#ef5f7e',
+  dangerBg: '#2a1220',
+  success: '#9be89a',
+  bubbleUser: '#7fdbe0',
+  bubbleUserText: '#0f0d16',
+  bubbleAssistant: '#201c2b',
+  bubbleAssistantText: '#e2dcef',
+  codeBg: '#17141f',
+  codeBorder: '#2e2840',
+  codeText: '#d6cfe6',
+  inlineCodeBg: '#262036',
+};
+
+// Synthwave: deep plum page, hot-pink accent (hardhacker's base0E), mint success.
+const neon: Theme = {
+  name: 'neon',
+  bg: '#120b1a',
+  surface: '#1b1126',
+  surfaceAlt: '#261833',
+  border: '#3a2550',
+  text: '#f3e6f7',
+  textMuted: '#a487b4',
+  primary: '#ff4fb4',
+  primaryText: '#120b1a',
+  danger: '#ff5a5a',
+  dangerBg: '#2e0f16',
+  success: '#5cf2c0',
+  bubbleUser: '#ff4fb4',
+  bubbleUserText: '#120b1a',
+  bubbleAssistant: '#261833',
+  bubbleAssistantText: '#f3e6f7',
+  codeBg: '#1b1126',
+  codeBorder: '#3a2550',
+  codeText: '#ead8f0',
+  inlineCodeBg: '#2e1d3d',
+};
+
+// Dark moss green with a leafy accent.
+const forest: Theme = {
+  name: 'forest',
+  bg: '#141a16',
+  surface: '#1b231e',
+  surfaceAlt: '#232d27',
+  border: '#334037',
+  text: '#dfe8de',
+  textMuted: '#8fa393',
+  primary: '#8cc56f',
+  primaryText: '#141a16',
+  danger: '#e0675e',
+  dangerBg: '#34201d',
+  success: '#5fbf8a',
+  bubbleUser: '#8cc56f',
+  bubbleUserText: '#141a16',
+  bubbleAssistant: '#232d27',
+  bubbleAssistantText: '#dfe8de',
+  codeBg: '#1b231e',
+  codeBorder: '#334037',
+  codeText: '#d2ddd1',
+  inlineCodeBg: '#2a352e',
+};
+
+// A light companion to `hacker`: pale lilac page, violet accent.
+const lavender: Theme = {
+  name: 'lavender',
+  bg: '#f7f4fb',
+  surface: '#efeaf6',
+  surfaceAlt: '#e6dff0',
+  border: '#d9cfe6',
+  text: '#2a2435',
+  textMuted: '#6e6582',
+  primary: '#7c4dcc',
+  primaryText: '#ffffff',
+  danger: '#c2334d',
+  dangerBg: '#fbe3e8',
+  success: '#2f8a4a',
+  bubbleUser: '#7c4dcc',
+  bubbleUserText: '#ffffff',
+  bubbleAssistant: '#e6dff0',
+  bubbleAssistantText: '#2a2435',
+  codeBg: '#efeaf6',
+  codeBorder: '#d9cfe6',
+  codeText: '#2a2435',
+  inlineCodeBg: '#e2d9ee',
+};
+
+export const THEMES: Record<ThemeName, Theme> = {
+  light,
+  dark,
+  slate,
+  sepia,
+  ember,
+  hacker,
+  nebula,
+  neon,
+  forest,
+  lavender,
+};
 
 export const THEME_OPTIONS: {name: ThemeName; label: string}[] = [
   {name: 'light', label: 'Light'},
@@ -159,6 +291,11 @@ export const THEME_OPTIONS: {name: ThemeName; label: string}[] = [
   {name: 'slate', label: 'Slate'},
   {name: 'sepia', label: 'Sepia'},
   {name: 'ember', label: 'Ember'},
+  {name: 'hacker', label: 'Hacker'},
+  {name: 'nebula', label: 'Nebula'},
+  {name: 'neon', label: 'Neon'},
+  {name: 'forest', label: 'Forest'},
+  {name: 'lavender', label: 'Lavender'},
 ];
 
 const ThemeContext = createContext<{theme: Theme; setThemeName: (n: ThemeName) => void}>({

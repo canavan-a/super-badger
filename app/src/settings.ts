@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {Platform} from 'react-native';
 
+import type {ThemeName} from './theme';
+
 // Android emulators reach the host machine via 10.0.2.2, not localhost — the
 // standard emulator-to-host loopback alias. Overridable at runtime from the
 // Settings screen (e.g. for a physical device pointed at a LAN IP).
@@ -20,7 +22,7 @@ export interface Settings {
   // Kept here (rather than a separate store) so the existing load/save/
   // subscribe plumbing — and its single AsyncStorage key — covers theme
   // persistence for free. See src/theme.ts for the actual palettes.
-  themeName: 'light' | 'dark' | 'slate' | 'sepia' | 'ember';
+  themeName: ThemeName;
   // Android-only: keeps a background WebSocket + foreground service alive
   // (see src/service/BackgroundMonitorService.ts) to push a notification
   // when an agent goes idle or a permission is requested, even while the

@@ -475,7 +475,7 @@ export function SettingsScreen(): React.JSX.Element {
 
 // Small fixed swatch colors for the theme picker — deliberately independent
 // of `useTheme()` (which only ever reflects the *currently active* theme):
-// the picker needs to show all four options' colors at once, including the
+// the picker needs to show all the options' colors at once, including the
 // ones not currently selected.
 const THEME_PREVIEW: Record<string, {bg: string; primary: string}> = {
   light: {bg: '#ffffff', primary: '#0969da'},
@@ -483,6 +483,11 @@ const THEME_PREVIEW: Record<string, {bg: string; primary: string}> = {
   slate: {bg: '#1e2530', primary: '#5aa9e6'},
   sepia: {bg: '#f4ecd8', primary: '#a0651b'},
   ember: {bg: '#050403', primary: '#8a3620'},
+  hacker: {bg: '#211e2a', primary: '#bd93f9'},
+  nebula: {bg: '#0f0d16', primary: '#7fdbe0'},
+  neon: {bg: '#120b1a', primary: '#ff4fb4'},
+  forest: {bg: '#141a16', primary: '#8cc56f'},
+  lavender: {bg: '#f7f4fb', primary: '#7c4dcc'},
 };
 
 function makeStyles(theme: Theme) {

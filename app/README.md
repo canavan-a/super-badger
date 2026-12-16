@@ -76,7 +76,7 @@ Android is unforgiving of anything fancier. **If it ever fails to finish on two
 launches in a row, it turns itself off** (Settings → "Launch animation" says so,
 and turning it back on gives it a fresh start), so a bad device can't get stuck
 in a crash loop. To watch it on its own, run `npm run web` and open
-`/splash-preview.html?theme=ember` (any of `light dark slate sepia ember`).
+`/splash-preview.html?theme=ember` (any of `light dark slate sepia ember hacker nebula neon forest lavender`).
 
 **The launcher icon is the galleon from the title art, one per theme.**
 Android has no API to swap an app's icon, so the manifest declares one launcher

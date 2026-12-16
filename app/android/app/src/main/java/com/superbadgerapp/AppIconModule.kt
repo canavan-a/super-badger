@@ -23,7 +23,7 @@ class AppIconModule(private val reactContext: ReactApplicationContext) :
 
   override fun getName(): String = "AppIcon"
 
-  private val themes = listOf("light", "dark", "slate", "sepia", "ember")
+  private val themes = listOf("light", "dark", "slate", "sepia", "ember", "hacker", "nebula", "neon", "forest", "lavender")
 
   private fun alias(theme: String) =
       ComponentName(

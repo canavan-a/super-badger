@@ -179,7 +179,7 @@ func TestParseTheRealAppThemes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, n := range []string{"light", "dark", "slate", "sepia", "ember"} {
+	for _, n := range []string{"light", "dark", "slate", "sepia", "ember", "hacker", "nebula", "neon", "forest", "lavender"} {
 		if _, ok := th[n]; !ok {
 			t.Errorf("theme %s not found in theme.tsx", n)
 		}

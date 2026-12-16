@@ -6,4 +6,9 @@
     <color name="ic_bg_slate">#1e2530</color>
     <color name="ic_bg_sepia">#f4ecd8</color>
     <color name="ic_bg_ember">#050403</color>
+    <color name="ic_bg_hacker">#211e2a</color>
+    <color name="ic_bg_nebula">#0f0d16</color>
+    <color name="ic_bg_neon">#120b1a</color>
+    <color name="ic_bg_forest">#141a16</color>
+    <color name="ic_bg_lavender">#f7f4fb</color>
 </resources>

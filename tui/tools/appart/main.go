@@ -34,7 +34,7 @@ import (
 )
 
 // The app's themes, in the order Settings lists them.
-var themeOrder = []string{"light", "dark", "slate", "sepia", "ember"}
+var themeOrder = []string{"light", "dark", "slate", "sepia", "ember", "hacker", "nebula", "neon", "forest", "lavender"}
 
 func main() {
 	artPath := flag.String("art", "internal/ui/splash.ans", "the enhanced title art")
