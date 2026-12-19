@@ -46,6 +46,10 @@ export interface HeadingSegment {
 export interface ListItemSegment {
   kind: 'list-item';
   ordered: boolean;
+  // An ordered item's own number ("3." gives 3); null for a bullet.
+  number: number | null;
+  // Nesting, from the line's indent: 0 at the left margin, at most 3.
+  depth: number;
   runs: InlineRun[];
 }
 
@@ -229,7 +233,7 @@ export function tableColumnWidths(
 const FENCE_OPEN_RE = /^```(\S*)\s*$/;
 const FENCE_CLOSE_RE = /^```\s*$/;
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
-const LIST_RE = /^\s*([-*+]|\d+\.)\s+(.*)$/;
+const LIST_RE = /^(\s*)([-*+]|\d+\.)\s+(.*)$/;
 
 export function parseMarkdown(text: string): MarkdownSegment[] {
   const segments: MarkdownSegment[] = [];
@@ -294,7 +298,15 @@ export function parseMarkdown(text: string): MarkdownSegment[] {
     const listMatch = LIST_RE.exec(line);
     if (listMatch) {
       flushPara();
-      segments.push({kind: 'list-item', ordered: /^\d+\.$/.test(listMatch[1]), runs: parseInline(listMatch[2])});
+      const ordered = /^\d+\.$/.test(listMatch[2]);
+      const indent = listMatch[1].replace(/\t/g, '    ').length;
+      segments.push({
+        kind: 'list-item',
+        ordered,
+        number: ordered ? parseInt(listMatch[2], 10) : null,
+        depth: Math.min(3, Math.floor(indent / 2)),
+        runs: parseInline(listMatch[3]),
+      });
       i++;
       continue;
     }

@@ -52,8 +52,8 @@ import {QueuedMessage, useStationChat} from '../useStationChat';
 
 type Styles = ReturnType<typeof makeStyles>;
 
-// The transcript's typeface: the agent's text, your prompts, tools and code
-// are all monospace (the Console look, the TUI's cousin).
+// Code's typeface: code blocks and inline code only. Everything else in the
+// chat uses the system font, like the rest of the app.
 const MONO = Platform.select({
   android: 'monospace',
   ios: 'Menlo',
@@ -1630,15 +1630,16 @@ function MarkdownText({
           case 'heading':
             return (
               <Text key={i} style={[styles.assistantText, styles.heading, HEADING_STYLES[seg.level] ?? null]}>
-                <Text style={styles.headingMark}>{'#'.repeat(seg.level)} </Text>
                 <InlineRuns runs={seg.runs} styles={styles} />
                 {tail(i)}
               </Text>
             );
           case 'list-item':
             return (
-              <View key={i} style={styles.listItemRow}>
-                <Text style={styles.listBullet}>{seg.ordered ? '•' : '-'}</Text>
+              <View key={i} style={[styles.listItemRow, {paddingLeft: 4 + seg.depth * 18}]}>
+                <Text style={[styles.assistantText, styles.listBullet, seg.ordered && styles.listNumber]}>
+                  {seg.number !== null ? `${seg.number}.` : LIST_BULLETS[seg.depth % LIST_BULLETS.length]}
+                </Text>
                 <Text style={[styles.assistantText, styles.listItemText]}>
                   <InlineRuns runs={seg.runs} styles={styles} />
                   {tail(i)}
@@ -1803,12 +1804,15 @@ function codeTokenStyleMap(theme: Theme): Record<string, object> {
   };
 }
 
-// Monospace headings stay close to the body size; the "## " mark and the
-// accent color carry them.
+// List markers by nesting depth: a disc, a circle, a small square.
+const LIST_BULLETS = ['•', '◦', '▪'];
+
+// Headings step up in size from the body text; the accent color marks them
+// too.
 const HEADING_STYLES: Record<number, object> = {
-  1: {fontSize: 15, fontWeight: '800'},
-  2: {fontSize: 14, fontWeight: '700'},
-  3: {fontSize: 13, fontWeight: '700'},
+  1: {fontSize: 19, lineHeight: 26, fontWeight: '800'},
+  2: {fontSize: 17, lineHeight: 24, fontWeight: '700'},
+  3: {fontSize: 15, lineHeight: 22, fontWeight: '700'},
 };
 
 // Long unbroken lines (a path, a URL, single-line output with no spaces)
@@ -1982,7 +1986,6 @@ function makeStyles(theme: Theme) {
       color: theme.textMuted,
       marginTop: 2,
       paddingHorizontal: 16,
-      fontFamily: MONO,
     },
     unreachableHint: {
       fontSize: 12,
@@ -2040,13 +2043,11 @@ function makeStyles(theme: Theme) {
     permissionTitle: {
       fontSize: 13,
       fontWeight: '700',
-      fontFamily: MONO,
       color: theme.text,
     },
     permissionPatterns: {
       fontSize: 12,
       color: theme.textMuted,
-      fontFamily: MONO,
       marginTop: 4,
     },
     permissionActions: {
@@ -2135,7 +2136,6 @@ function makeStyles(theme: Theme) {
     },
     jumpToBottomText: {
       color: theme.text,
-      fontFamily: MONO,
       fontSize: 12,
       fontWeight: '600',
     },
@@ -2228,7 +2228,6 @@ function makeStyles(theme: Theme) {
     },
     decodedText: {
       fontSize: 12,
-      fontFamily: MONO,
       color: theme.textMuted,
     },
     // Notices and other agent-side items: no bubble either.
@@ -2245,21 +2244,18 @@ function makeStyles(theme: Theme) {
       gap: 6,
     },
     agentLabel: {
-      fontFamily: MONO,
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: '600',
       color: theme.primary,
     },
     youText: {
-      fontFamily: MONO,
-      fontSize: 13,
-      lineHeight: 20,
+      fontSize: 15,
+      lineHeight: 22,
       color: theme.text,
     },
     assistantText: {
-      fontFamily: MONO,
-      fontSize: 13,
-      lineHeight: 20,
+      fontSize: 15,
+      lineHeight: 22,
       color: theme.text,
     },
     cursor: {
@@ -2280,24 +2276,27 @@ function makeStyles(theme: Theme) {
       marginBottom: 2,
       color: theme.primary,
     },
-    headingMark: {
-      color: theme.textMuted,
-      fontWeight: '400',
-    },
+    // Indent (paddingLeft) is set per item from its nesting depth.
     listItemRow: {
       flexDirection: 'row',
-      gap: 8,
-      paddingLeft: 2,
+      gap: 6,
     },
     listItemText: {
       flex: 1,
       minWidth: 0,
     },
+    // A fixed-width gutter, so item text lines up under itself and wrapped
+    // lines hang clear of the marker.
     listBullet: {
-      fontFamily: MONO,
-      fontSize: 13,
-      lineHeight: 20,
+      width: 14,
+      textAlign: 'center',
       color: theme.textMuted,
+    },
+    // Numbers right-aligned in a wider gutter, so "9." and "10." line up.
+    listNumber: {
+      width: 22,
+      textAlign: 'right',
+      fontVariant: ['tabular-nums'],
     },
     inlineCode: {
       fontFamily: MONO,
@@ -2390,7 +2389,6 @@ function makeStyles(theme: Theme) {
       borderRightWidth: 0,
     },
     tableText: {
-      fontFamily: MONO,
       fontSize: 12,
       color: theme.text,
     },
@@ -2400,13 +2398,11 @@ function makeStyles(theme: Theme) {
       paddingLeft: 10,
     },
     reasoningLabel: {
-      fontFamily: MONO,
       fontSize: 11,
       color: theme.textMuted,
       marginBottom: 2,
     },
     reasoningText: {
-      fontFamily: MONO,
       fontSize: 12,
       lineHeight: 18,
       color: theme.textMuted,
@@ -2433,7 +2429,6 @@ function makeStyles(theme: Theme) {
       alignSelf: 'stretch',
     },
     toolStatus: {
-      fontFamily: MONO,
       fontSize: 12,
       width: 14,
       textAlign: 'center',
@@ -2458,7 +2453,6 @@ function makeStyles(theme: Theme) {
       minWidth: 0,
       fontSize: 12,
       fontWeight: '600',
-      fontFamily: MONO,
       color: theme.text,
     },
     toolOutput: {
@@ -2467,7 +2461,6 @@ function makeStyles(theme: Theme) {
       paddingLeft: 8,
       marginLeft: 6,
       fontSize: 11,
-      fontFamily: MONO,
       color: theme.textMuted,
       marginTop: 4,
       flexShrink: 1,
@@ -2484,7 +2477,6 @@ function makeStyles(theme: Theme) {
       paddingLeft: 8,
       marginLeft: 6,
       fontSize: 11,
-      fontFamily: MONO,
       color: theme.danger,
       marginTop: 4,
       flexShrink: 1,
@@ -2500,7 +2492,6 @@ function makeStyles(theme: Theme) {
       paddingLeft: 8,
       marginLeft: 6,
       fontSize: 11,
-      fontFamily: MONO,
       color: theme.text,
       marginTop: 4,
       flexShrink: 1,
@@ -2528,7 +2519,6 @@ function makeStyles(theme: Theme) {
       gap: 8,
     },
     composerInput: {
-      fontFamily: MONO,
       flex: 1,
       borderWidth: 1,
       borderColor: theme.border,

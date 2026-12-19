@@ -75,3 +75,16 @@ describe('markdown links', () => {
     expect(hrefs('go to https://x.io/_a_/*b*. then')).toEqual(['https://x.io/_a_/*b*']);
   });
 });
+
+describe('lists', () => {
+  it('keeps an ordered item’s number and each item’s nesting depth', () => {
+    const items = parseMarkdown(['1. first', '  - sub', '    * deeper', '10. tenth', '\t+ tabbed'].join('\n'));
+    expect(items.map(s => (s.kind === 'list-item' ? [s.ordered, s.number, s.depth, text(s.runs)] : s.kind))).toEqual([
+      [true, 1, 0, 'first'],
+      [false, null, 1, 'sub'],
+      [false, null, 2, 'deeper'],
+      [true, 10, 0, 'tenth'],
+      [false, null, 2, 'tabbed'],
+    ]);
+  });
+});
