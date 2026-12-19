@@ -16,7 +16,8 @@ import (
 	"main/opencode"
 )
 
-// getMedia serves an image a transcript refers to (an `image` part's url —
+// getMedia serves an image or video a transcript refers to (an `image` or
+// `video` part's url —
 // see opencode/media.go): an attachment kept inline on its message, an
 // opencode media blob, or a file opencode saved on this machine (what its
 // image_generate tool writes). Only ids a translated transcript registered
@@ -46,11 +47,12 @@ func getMedia(oc *opencode.Client) gin.HandlerFunc {
 				defer f.Close()
 				if st, err := f.Stat(); err == nil && !st.IsDir() {
 					// Whatever named this path (a tool's result included), only
-					// ever hand out images.
+					// ever hand out images and videos. ServeContent answers
+					// Range requests, which is how players seek and stream.
 					head := make([]byte, 512)
 					n, _ := io.ReadFull(f, head)
-					if !opencode.IsImageMime(http.DetectContentType(head[:n])) {
-						c.JSON(http.StatusForbidden, gin.H{"error": "not an image"})
+					if _, ok := opencode.ShowableMime(head[:n], src.Path); !ok {
+						c.JSON(http.StatusForbidden, gin.H{"error": "not an image or video"})
 						return
 					}
 					if _, err := f.Seek(0, io.SeekStart); err != nil {

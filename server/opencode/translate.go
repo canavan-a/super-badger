@@ -677,7 +677,12 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 			if label == "" {
 				label = "Context added"
 			}
+			kind := "image"
 			path, state, done := generatedImage(m)
+			if !done && state == "" {
+				kind = "video"
+				path, state, done = generatedVideo(m)
+			}
 			if !done && state != "" && state != "completed" {
 				label += " " + state
 			}
@@ -686,7 +691,7 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 			if done {
 				if id, ok := registerPath("", path); ok {
 					src, _ := LookupMedia(id)
-					add(Event{Type: "part", MessageID: m.ID, PartID: m.ID + "/image", Kind: "image", URL: MediaURL(id), Mime: src.Mime, Name: filepath.Base(path)})
+					add(Event{Type: "part", MessageID: m.ID, PartID: m.ID + "/" + kind, Kind: kind, URL: MediaURL(id), Mime: src.Mime, Name: filepath.Base(path)})
 				}
 			}
 		case "assistant":
@@ -826,14 +831,16 @@ func toolImages(messageID, toolID string, content []contentText, metadata json.R
 	// super-badger's own tools (station/tools.go) put the images to show in
 	// metadata.superbadger.images, not the content: the content goes back to
 	// the model, which may not take images.
+	type file struct {
+		Path string `json:"path"`
+		Data string `json:"data"`
+		Mime string `json:"mime"`
+		Name string `json:"name"`
+	}
 	var meta struct {
 		SB struct {
-			Images []struct {
-				Path string `json:"path"`
-				Data string `json:"data"`
-				Mime string `json:"mime"`
-				Name string `json:"name"`
-			} `json:"images"`
+			Images []file `json:"images"`
+			Videos []file `json:"videos"`
 		} `json:"superbadger"`
 	}
 	if len(metadata) > 0 {
@@ -852,15 +859,28 @@ func toolImages(messageID, toolID string, content []contentText, metadata json.R
 			out = append(out, Event{Type: "part", MessageID: messageID, PartID: toolID + "/image/" + strconv.Itoa(i), Kind: "image", URL: MediaURL(id), Mime: img.Mime, Name: img.Name})
 		}
 	}
+	// Videos are only ever files: streamed from disk, never held inline.
+	for i, v := range meta.SB.Videos {
+		if v.Path == "" {
+			continue
+		}
+		if id, ok := registerPath(v.Mime, v.Path); ok {
+			out = append(out, Event{Type: "part", MessageID: messageID, PartID: toolID + "/video/" + strconv.Itoa(i), Kind: "video", URL: MediaURL(id), Mime: v.Mime, Name: v.Name})
+		}
+	}
 	for i, c := range content {
-		if c.Type != "file" || !IsImageMime(c.Mime) {
+		kind := "image"
+		if IsVideoMime(c.Mime) {
+			kind = "video"
+		}
+		if c.Type != "file" || (kind == "image" && !IsImageMime(c.Mime)) {
 			continue
 		}
 		id, ok := registerURI(c.Mime, c.URI)
 		if !ok {
 			continue
 		}
-		out = append(out, Event{Type: "part", MessageID: messageID, PartID: toolID + "/file/" + strconv.Itoa(i), Kind: "image", URL: MediaURL(id), Mime: c.Mime, Name: c.Name})
+		out = append(out, Event{Type: "part", MessageID: messageID, PartID: toolID + "/file/" + strconv.Itoa(i), Kind: kind, URL: MediaURL(id), Mime: c.Mime, Name: c.Name})
 	}
 	return out
 }

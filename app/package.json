@@ -21,6 +21,7 @@
     "react-native": "0.75.4",
     "react-native-image-picker": "7.2.3",
     "react-native-svg": "^15.8.0",
+    "react-native-video": "6.20.0",
     "react-native-web": "^0.19.13"
   },
   "devDependencies": {

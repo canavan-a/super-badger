@@ -162,3 +162,39 @@ func TestToolMetadataImages(t *testing.T) {
 		t.Fatalf("history images = %d", n)
 	}
 }
+
+func TestToolMetadataVideos(t *testing.T) {
+	tr := NewTranslator()
+	out := tr.Translate(Envelope{Type: "session.tool.success", Data: json.RawMessage(`{"sessionID":"s","assistantMessageID":"a1","id":"t2",
+	  "content":[{"type":"text","text":"Showed it."}],
+	  "metadata":{"superbadger":{"videos":[{"path":"/work/clip.mp4","mime":"video/mp4","name":"clip.mp4"}]}},"executed":true}`)})
+	var vids []Event
+	for _, e := range out {
+		if e.Kind == "video" {
+			vids = append(vids, e)
+		}
+	}
+	if len(vids) != 1 || vids[0].PartID != "t2/video/0" || vids[0].Mime != "video/mp4" {
+		t.Fatalf("events = %+v", out)
+	}
+	if src, ok := LookupMedia(strings.TrimPrefix(vids[0].URL, "/media/")); !ok || src.Path != "/work/clip.mp4" {
+		t.Fatalf("media %+v", src)
+	}
+
+	// opencode's own video tool's notice.
+	raw := `[{"id":"n1","type":"synthetic","description":"Video generation","text":"Video request finished. Saved video: /work/v.mp4",
+	  "metadata":{"source":"x","state":"completed","path":"/work/v.mp4"},"time":{"created":1}}]`
+	var msgs []Message
+	if err := json.Unmarshal([]byte(raw), &msgs); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range FromMessages("s", msgs) {
+		if e.Kind == "video" && e.Name == "v.mp4" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("generated video parts = %d", n)
+	}
+}

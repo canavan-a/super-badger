@@ -59,3 +59,32 @@ func TestGetMedia(t *testing.T) {
 		t.Fatalf("unknown id: %d", w.Code)
 	}
 }
+
+// Videos are served from disk with Range support (how players seek).
+func TestGetMediaVideoRange(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	p := filepath.Join(t.TempDir(), "clip.mp4")
+	body := append([]byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"), make([]byte, 1000)...)
+	_ = os.WriteFile(p, body, 0o600)
+	raw := `[{"id":"a1","type":"assistant","time":{"created":2},"content":[{"type":"tool","id":"t1","name":"show_video","state":{"status":"completed","input":{},
+	  "content":[{"type":"text","text":"ok"}],"metadata":{"superbadger":{"videos":[{"path":"` + p + `","mime":"video/mp4"}]}}}}]}]`
+	var msgs []opencode.Message
+	if err := json.Unmarshal([]byte(raw), &msgs); err != nil {
+		t.Fatal(err)
+	}
+	var url string
+	for _, e := range opencode.FromMessages("s", msgs) {
+		if e.Kind == "video" {
+			url = e.URL
+		}
+	}
+	r := gin.New()
+	r.GET("/media/:id", getMedia(opencode.NewClient("http://127.0.0.1:1", "")))
+	req := httptest.NewRequest("GET", url, nil)
+	req.Header.Set("Range", "bytes=100-199")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+	if w.Code != http.StatusPartialContent || w.Body.Len() != 100 || w.Header().Get("Content-Type") != "video/mp4" {
+		t.Fatalf("range: %d len=%d %v", w.Code, w.Body.Len(), w.Header())
+	}
+}

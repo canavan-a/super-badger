@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -82,6 +83,34 @@ func IsImageMime(mime string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(mime)), "image/")
 }
 
+// IsVideoMime reports whether mime is a video type.
+func IsVideoMime(mime string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(mime)), "video/")
+}
+
+var videoExts = map[string]string{
+	".mp4":  "video/mp4",
+	".m4v":  "video/mp4",
+	".webm": "video/webm",
+	".mkv":  "video/x-matroska",
+	".mov":  "video/quicktime",
+}
+
+// ShowableMime returns the type of a file the chat can show, an image or a
+// video, from its first bytes (head) and name; ok is false for anything
+// else. Videos are also taken by extension: not every container sniffs
+// (QuickTime doesn't).
+func ShowableMime(head []byte, path string) (mime string, ok bool) {
+	mime = http.DetectContentType(head)
+	if IsImageMime(mime) || IsVideoMime(mime) {
+		return mime, true
+	}
+	if m, isVideo := videoExts[strings.ToLower(filepath.Ext(path))]; isVideo {
+		return m, true
+	}
+	return mime, false
+}
+
 var mediaHashRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
 // registerURI registers an image given as a URI (data:, file:, media:, or a
@@ -143,6 +172,9 @@ func registerAttachment(f FileAttachment) (string, bool) {
 }
 
 func mimeFromExt(path string) string {
+	if m, ok := videoExts[strings.ToLower(filepath.Ext(path))]; ok {
+		return m
+	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".jpg", ".jpeg":
 		return "image/jpeg"
@@ -153,6 +185,35 @@ func mimeFromExt(path string) string {
 	default:
 		return "image/png"
 	}
+}
+
+// savedVideoRe finds the file opencode's video tool wrote, in the text of
+// its "Video generation" notice ("... Saved video: <path>").
+var savedVideoRe = regexp.MustCompile(`(?m)Saved video: (/[^\r\n]*?)(?: \([^()\r\n]+\))?\.?\s*$`)
+
+// generatedVideo is generatedImage for opencode's "Video generation" notice.
+func generatedVideo(m Message) (path, state string, ok bool) {
+	var meta struct {
+		Source string `json:"source"`
+		State  string `json:"state"`
+		Path   string `json:"path"`
+	}
+	if len(m.Metadata) > 0 {
+		_ = json.Unmarshal(m.Metadata, &meta)
+	}
+	if m.Description != "Video generation" && meta.Source != "generate_video" {
+		return "", "", false
+	}
+	if meta.State != "" && meta.State != "completed" {
+		return "", meta.State, false
+	}
+	if meta.State == "completed" && filepath.IsAbs(meta.Path) {
+		return meta.Path, "completed", true
+	}
+	if sm := savedVideoRe.FindStringSubmatch(m.Text); sm != nil && filepath.IsAbs(sm[1]) {
+		return sm[1], "completed", true
+	}
+	return "", meta.State, false
 }
 
 // savedImageRe finds the file opencode's image_generate tool wrote, in the

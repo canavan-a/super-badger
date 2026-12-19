@@ -36,6 +36,7 @@ import {
 } from '../api';
 import {allTurns, ChatState, Part, PendingPermission, PendingQuestion, Turn, turnText} from '../chat';
 import {ChatImage} from '../components/ChatImage';
+import {ChatVideo} from '../components/ChatVideo';
 import {SailingSpinner} from '../components/SailingSpinner';
 import {Icon} from '../components/Icon';
 import {PixelField} from '../components/PixelField';
@@ -1161,10 +1162,14 @@ const TurnView = React.memo(function TurnView({
       <>
         {turn.partOrder.map(id => {
           const part = turn.parts[id];
-          if (part.kind === 'image') {
+          if (part.kind === 'image' || part.kind === 'video') {
             return (
               <View key={id} style={[styles.bubble, synthetic ? styles.bubbleAssistant : styles.bubbleYou]}>
-                <ChatImage url={part.url} name={part.name} theme={theme} />
+                {part.kind === 'image' ? (
+                  <ChatImage url={part.url} name={part.name} theme={theme} />
+                ) : (
+                  <ChatVideo url={part.url} name={part.name} theme={theme} />
+                )}
               </View>
             );
           }
@@ -1269,6 +1274,8 @@ const PartView = React.memo(function PartView({
       return <Text style={styles.notice}>{part.text}</Text>;
     case 'image':
       return <ChatImage url={part.url} name={part.name} theme={theme} />;
+    case 'video':
+      return <ChatVideo url={part.url} name={part.name} theme={theme} />;
     case 'decoded':
       return <Text style={styles.notice}>{part.text}</Text>;
     case 'step-finish':

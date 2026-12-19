@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -37,14 +39,14 @@ func runTool(t *testing.T, svc *Service, name, input string) (ToolResult, error)
 func TestToolsOfferedOnlyWhenSetUp(t *testing.T) {
 	svc, _, _ := newTestService(t)
 	// decode_image needs a decoder; the image model is never a relayed tool.
-	if got := toolNames(t, svc); got != "show_image" {
+	if got := toolNames(t, svc); got != "show_image,show_video" {
 		t.Fatalf("offered %q", got)
 	}
 	_ = database.CreateImageDecoder(svc.db, &database.ImageDecoder{Name: "d", ProviderID: "vis", ModelID: "x"})
 	if err := svc.SaveTool(ToolImageModel, true, map[string]string{"base_url": "http://img/v1", "model": "z"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, svc); got != "show_image,decode_image" {
+	if got := toolNames(t, svc); got != "show_image,show_video,decode_image" {
 		t.Fatalf("offered %q", got)
 	}
 	if _, err := runTool(t, svc, ToolImageModel, `{}`); err != ErrUnknownTool {
@@ -53,7 +55,7 @@ func TestToolsOfferedOnlyWhenSetUp(t *testing.T) {
 	if err := svc.SaveTool(ToolShowImage, false, map[string]string{"description": "Mine."}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, svc); got != "decode_image" {
+	if got := toolNames(t, svc); got != "show_video,decode_image" {
 		t.Fatalf("offered %q", got)
 	}
 	if _, err := runTool(t, svc, ToolShowImage, `{"path":"a.png"}`); err == nil || !strings.Contains(err.Error(), "turned off") {
@@ -175,6 +177,38 @@ func TestShowAndDecodeImage(t *testing.T) {
 		t.Fatalf("attachment 2 sent %q", urls[1])
 	}
 	if _, err = runTool(t, svc, ToolDecodeImage, `{"attachment":3}`); err == nil || !strings.Contains(err.Error(), "has 2 image") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestShowVideo(t *testing.T) {
+	svc, _, id := newTestService(t)
+	dir := t.TempDir()
+	_ = database.UpdateStation(svc.db, id, map[string]any{"directory": dir})
+	mp4 := append([]byte("\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"), make([]byte, 64)...)
+	_ = os.WriteFile(filepath.Join(dir, "clip.mp4"), mp4, 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "clip.mov"), []byte("\x00\x00\x00\x14ftypqt  \x00\x00\x00\x00"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("hello"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "big.mp4"), append(mp4, make([]byte, 2<<20)...), 0o600)
+
+	res, err := runTool(t, svc, ToolShowVideo, `{"path":"clip.mp4"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := res.Metadata[MetadataKey].(map[string]any)["videos"].([]ToolVideo)
+	if v[0].Path != filepath.Join(dir, "clip.mp4") || v[0].Mime != "video/mp4" {
+		t.Fatalf("result = %+v", res)
+	}
+	// QuickTime doesn't sniff; its extension is enough.
+	if res, err := runTool(t, svc, ToolShowVideo, `{"path":"clip.mov"}`); err != nil ||
+		res.Metadata[MetadataKey].(map[string]any)["videos"].([]ToolVideo)[0].Mime != "video/quicktime" {
+		t.Fatalf("mov: %+v %v", res, err)
+	}
+	if _, err := runTool(t, svc, ToolShowVideo, `{"path":"notes.txt"}`); err == nil || !strings.Contains(err.Error(), "isn't a video") {
+		t.Fatalf("err = %v", err)
+	}
+	_ = svc.SaveTool(ToolShowVideo, true, map[string]string{"max_mb": "1"}, nil)
+	if _, err := runTool(t, svc, ToolShowVideo, `{"path":"big.mp4"}`); err == nil || !strings.Contains(err.Error(), "over the 1 MB limit") {
 		t.Fatalf("err = %v", err)
 	}
 }

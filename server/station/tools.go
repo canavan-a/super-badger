@@ -30,7 +30,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -42,6 +44,7 @@ import (
 const (
 	ToolImageModel  = "image_generation"
 	ToolShowImage   = "show_image"
+	ToolShowVideo   = "show_video"
 	ToolDecodeImage = "decode_image"
 )
 
@@ -83,6 +86,18 @@ type ToolImage struct {
 
 func showImages(imgs ...ToolImage) map[string]any {
 	return map[string]any{MetadataKey: map[string]any{"images": imgs}}
+}
+
+// ToolVideo is a video file a tool result shows in the chat (Path,
+// absolute), played with its sound and streamed from disk.
+type ToolVideo struct {
+	Path string `json:"path"`
+	Mime string `json:"mime"`
+	Name string `json:"name,omitempty"`
+}
+
+func showVideos(vids ...ToolVideo) map[string]any {
+	return map[string]any{MetadataKey: map[string]any{"videos": vids}}
 }
 
 type toolSpec struct {
@@ -164,6 +179,26 @@ var toolSpecs = []toolSpec{
 		},
 		DefaultEnabled: true,
 		run:            runShowImage,
+	},
+	{
+		Name:   ToolShowVideo,
+		Title:  "Show videos",
+		OnText: "On: the model has show_video",
+		About: "Lets the model show a video file from the station's directory in the chat, played with sound: one " +
+			"it downloaded or made (\"download that clip and show it to me\").",
+		Description: "Show a video file to the user in the chat, where they can play it with sound: an MP4, WebM, " +
+			"MKV or MOV, by its path (relative to the working directory, or absolute). To show a video from the web, " +
+			"download it into the working directory first (e.g. with curl, or yt-dlp for a video page), then show " +
+			"the file. MP4 (H.264/AAC) plays everywhere; convert others with ffmpeg if the user can't play them.",
+		Input: schema([]string{"path"}, map[string]any{
+			"path": prop("string", "The video file's path."),
+		}),
+		Fields: []ToolField{
+			{Key: "max_mb", Label: "Largest video (MB)", Kind: "number", Default: "500"},
+			descriptionField,
+		},
+		DefaultEnabled: true,
+		run:            runShowVideo,
 	},
 	{
 		Name:   ToolDecodeImage,
@@ -434,6 +469,71 @@ func runShowImage(ctx context.Context, s *Service, st database.Station, raw json
 		Content:  "Showed " + abs + " to the user.",
 		Metadata: showImages(ToolImage{Path: abs, Mime: mime, Name: filepath.Base(abs)}),
 	}, nil
+}
+
+// runShowVideo checks the file is a video within the size limit. The bytes
+// aren't read through opencode: the app streams the file from /media.
+func runShowVideo(ctx context.Context, s *Service, st database.Station, raw json.RawMessage, cfg map[string]string) (ToolResult, error) {
+	var in struct {
+		Path string `json:"path"`
+	}
+	_ = json.Unmarshal(raw, &in)
+	p := strings.TrimSpace(in.Path)
+	if p == "" {
+		return ToolResult{}, errors.New("path is required")
+	}
+	abs := p
+	if !filepath.IsAbs(abs) {
+		if st.Directory == "" {
+			return ToolResult{}, errors.New("give an absolute path: this session has no working directory super-badger knows")
+		}
+		abs = filepath.Join(st.Directory, p)
+	}
+	abs = filepath.Clean(abs)
+	maxMB := cfgInt(cfg, "max_mb", 500)
+	head, size, err := s.fileHead(ctx, st.Directory, abs, int64(maxMB)<<20)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	if size > int64(maxMB)<<20 {
+		return ToolResult{}, fmt.Errorf("%s is %d MB, over the %d MB limit", p, size>>20, maxMB)
+	}
+	mime, ok := opencode.ShowableMime(head, abs)
+	if !ok || !opencode.IsVideoMime(mime) {
+		return ToolResult{}, fmt.Errorf("%s isn't a video (%s)", p, mime)
+	}
+	return ToolResult{
+		Content:  "Showed " + abs + " to the user; they can play it in the chat.",
+		Metadata: showVideos(ToolVideo{Path: abs, Mime: mime, Name: filepath.Base(abs)}),
+	}, nil
+}
+
+// fileHead returns a file's first bytes and its size: read here when this
+// machine can see it (opencode runs beside super-badger), else through
+// opencode, reading at most limit bytes.
+func (s *Service) fileHead(ctx context.Context, dir, abs string, limit int64) ([]byte, int64, error) {
+	if f, err := os.Open(abs); err == nil {
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil {
+			return nil, 0, err
+		}
+		if fi.IsDir() {
+			return nil, 0, fmt.Errorf("%s is a directory", abs)
+		}
+		head := make([]byte, 512)
+		n, _ := io.ReadFull(f, head)
+		return head[:n], fi.Size(), nil
+	}
+	data, err := s.oc.ReadFile(ctx, dir, abs, limit)
+	if err != nil {
+		var ae *opencode.APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+			return nil, 0, fmt.Errorf("%s: no such file", abs)
+		}
+		return nil, 0, fmt.Errorf("reading %s: %w", abs, err)
+	}
+	return data[:min(len(data), 512)], int64(len(data)), nil
 }
 
 func runDecodeImage(ctx context.Context, s *Service, st database.Station, raw json.RawMessage, cfg map[string]string) (ToolResult, error) {
