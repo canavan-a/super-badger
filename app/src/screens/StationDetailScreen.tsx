@@ -23,7 +23,10 @@ import {
   formatContextUsage,
   formatDataPointValue,
   getStation,
+  decoderFor,
   getStationDataPoints,
+  ImageDecoder,
+  listDecoders,
   listProviders,
   modelAcceptsImages,
   resetStation,
@@ -74,10 +77,12 @@ export function StationDetailScreen({
   const [draft, setDraft] = useState('');
   const composerRef = useRef<TextInput>(null);
   const [inputHeight, setInputHeight] = useState(COMPOSER_MIN_HEIGHT);
-  // Images picked for the next message — only offered when the station's
-  // model takes image input (its /providers modalities).
+  // Images picked for the next message — offered when the station's model
+  // takes image input (its /providers modalities), or when an image decode
+  // model can describe them for it (the station's own, else the default).
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [acceptsImages, setAcceptsImages] = useState(false);
+  const [decoders, setDecoders] = useState<ImageDecoder[]>([]);
   const [picking, setPicking] = useState(false);
 
   // Native reports the text's height (padding included on Android) through
@@ -220,10 +225,18 @@ export function StationDetailScreen({
     };
   }, [providerId, modelId]);
 
-  // A model that doesn't take images can't be sent the ones still picked.
   useEffect(() => {
-    if (!acceptsImages) setAttachments([]);
-  }, [acceptsImages]);
+    listDecoders()
+      .then(res => setDecoders(res.decoders))
+      .catch(() => setDecoders([]));
+  }, [stationId]);
+  const decoder = station ? decoderFor(station, decoders) : null;
+  const canAttach = acceptsImages || decoder !== null;
+
+  // Images can't be sent anywhere any more: drop the ones still picked.
+  useEffect(() => {
+    if (!canAttach) setAttachments([]);
+  }, [canAttach]);
 
   const addImages = async () => {
     if (picking) return;
@@ -244,7 +257,7 @@ export function StationDetailScreen({
 
   const send = () => {
     const text = draft.trim();
-    const files = acceptsImages ? attachments : [];
+    const files = canAttach ? attachments : [];
     if (!text && files.length === 0) return;
     setDraft('');
     setAttachments([]);
@@ -461,12 +474,14 @@ export function StationDetailScreen({
           </ScrollView>
         )}
         <View style={styles.composerRow}>
-          {acceptsImages && (
+          {canAttach && (
             <Pressable
               style={[styles.attachButton, attachments.length >= MAX_ATTACHMENTS && styles.attachButtonDisabled]}
               onPress={addImages}
               disabled={picking || attachments.length >= MAX_ATTACHMENTS}
-              accessibilityLabel="Attach images">
+              accessibilityLabel={
+                acceptsImages ? 'Attach images' : `Attach images (described by ${decoder?.name ?? 'the decode model'})`
+              }>
               {picking ? <ActivityIndicator color={theme.text} /> : <Icon name="image" size={18} color={theme.text} />}
             </Pressable>
           )}
@@ -1137,6 +1152,9 @@ const TurnView = React.memo(function TurnView({
               </View>
             );
           }
+          if (part.kind === 'decoded') {
+            return <DecodedNote key={id} text={part.text} name={part.name} styles={styles} />;
+          }
           if (part.kind === 'notice' && part.text) {
             return (
               <View key={id} style={[styles.bubble, styles.bubbleAssistant]}>
@@ -1185,6 +1203,25 @@ const TurnView = React.memo(function TurnView({
   );
 });
 
+// What an image decode model saw in the image above it — the text the
+// station's model got in its place. Collapsed to one line until tapped.
+function DecodedNote({text, name, styles}: {text: string; name?: string; styles: Styles}): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  return (
+    <Pressable
+      style={[styles.bubble, styles.bubbleAssistant, styles.decodedNote]}
+      onPress={() => setOpen(o => !o)}
+      accessibilityLabel={open ? 'Hide the image description' : 'Show the image description'}>
+      <Text style={styles.chip}>
+        🖼 Seen by {name || 'the image decode model'} {open ? '▾' : '▸'}
+      </Text>
+      <Text style={styles.decodedText} numberOfLines={open ? undefined : 2}>
+        {text}
+      </Text>
+    </Pressable>
+  );
+}
+
 const PartView = React.memo(function PartView({
   part,
   styles,
@@ -1216,6 +1253,8 @@ const PartView = React.memo(function PartView({
       return <Text style={styles.notice}>{part.text}</Text>;
     case 'image':
       return <ChatImage url={part.url} name={part.name} theme={theme} />;
+    case 'decoded':
+      return <Text style={styles.notice}>{part.text}</Text>;
     case 'step-finish':
       return null;
     default:
@@ -1842,6 +1881,15 @@ function makeStyles(theme: Theme) {
       paddingHorizontal: 16,
       paddingTop: 8,
       fontStyle: 'italic',
+    },
+    // Under the user's image, on their side.
+    decodedNote: {
+      alignSelf: 'flex-end',
+      maxWidth: '85%',
+    },
+    decodedText: {
+      fontSize: 12,
+      color: theme.bubbleAssistantText,
     },
     bubbleAssistant: {
       alignSelf: 'flex-start',

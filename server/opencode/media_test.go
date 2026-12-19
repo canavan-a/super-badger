@@ -97,3 +97,30 @@ func TestLiveInboxImages(t *testing.T) {
 		t.Fatalf("tool success = %+v", evs)
 	}
 }
+
+func TestDecodedImagesFromMetadata(t *testing.T) {
+	raw := `[{"id":"u1","type":"user","time":{"created":1},
+	  "text":"what is it?\n\n[Image 1, described by ...]\nA red cat.",
+	  "metadata":{"superbadger":{"text":"what is it?","images":[{"data":"iVBORw0KGgo=","mime":"image/png","name":"cat.png"}],
+	    "decoded":[{"decoder":"VL 8B","text":"A red cat."}]}}}]`
+	var msgs []Message
+	if err := json.Unmarshal([]byte(raw), &msgs); err != nil {
+		t.Fatal(err)
+	}
+	evs := FromMessages("s", msgs)
+	var kinds []string
+	for _, e := range evs {
+		if e.Type == "part" {
+			kinds = append(kinds, e.Kind+":"+e.Text+e.Name)
+		}
+	}
+	if got := strings.Join(kinds, "|"); got != "text:what is it?|image:cat.png|decoded:A red cat.VL 8B" {
+		t.Fatalf("parts = %q", got)
+	}
+
+	tr := NewTranslator()
+	out := tr.Translate(Envelope{Type: "session.inbox.enqueued", Data: json.RawMessage(`{"sessionID":"s","inboxID":"m1","item":{"type":"user","payload":{"text":"long text for the model","metadata":{"superbadger":{"text":"what is it?","images":[{"data":"x","mime":"image/png"}]}}}}}`)})
+	if len(out) != 1 || out[0].Items[0].Text != "what is it?" || out[0].Items[0].Images != 1 {
+		t.Fatalf("inbox = %+v", out)
+	}
+}

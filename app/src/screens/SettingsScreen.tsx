@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -22,11 +22,13 @@ import {
   Release,
   runUpdate,
 } from '../appUpdater';
-import {listStations, withTimeout} from '../api';
+import {ImageDecoder, listDecoders, listStations, withTimeout} from '../api';
 import {MetricSourcesSettings} from '../components/MetricSourcesSettings';
 import {StationLayoutSettings} from '../components/StationLayoutSettings';
 import {VpnSettings} from '../components/VpnSettings';
+import {Route} from '../routes';
 import {settingsStore} from '../settings';
+import {DecoderList} from './DecoderScreens';
 import {THEME_OPTIONS, Theme, useThemeSetting} from '../theme';
 
 type SettingsTab = 'general' | 'stations';
@@ -38,9 +40,19 @@ const SETTINGS_TABS: {key: SettingsTab; label: string}[] = [
 
 type TestState = {status: 'idle'} | {status: 'testing'} | {status: 'ok'} | {status: 'error'; message: string};
 
-export function SettingsScreen(): React.JSX.Element {
+export function SettingsScreen({onNavigate}: {onNavigate: (route: Route) => void}): React.JSX.Element {
   const {theme, themeName, setThemeName} = useThemeSetting();
   const styles = makeStyles(theme);
+
+  // Settings → Stations also lists the image decode models, each with a
+  // switch for whether it shows on the home screen.
+  const [decoders, setDecoders] = useState<ImageDecoder[]>([]);
+  const loadDecoders = useCallback(() => {
+    listDecoders()
+      .then(res => setDecoders(res.decoders))
+      .catch(() => setDecoders([]));
+  }, []);
+  useEffect(loadDecoders, [loadDecoders]);
 
   const [tab, setTab] = useState<SettingsTab>('general');
   // Off while a station row is being dragged on the Stations tab, so the drag
@@ -280,7 +292,24 @@ export function SettingsScreen(): React.JSX.Element {
       </View>
 
       {tab === 'stations' ? (
-        <StationLayoutSettings onDragChange={dragging => setScrollEnabled(!dragging)} />
+        <>
+          <StationLayoutSettings onDragChange={dragging => setScrollEnabled(!dragging)} />
+          {decoders.length > 0 && (
+            <View style={styles.decoderSection}>
+              <Text style={styles.title2}>Image decode models</Text>
+              <Text style={styles.decoderHint}>
+                Switch off to hide one from the home screen; it still decodes for the stations that use it. Tap
+                one to make it the default.
+              </Text>
+              <DecoderList
+                decoders={decoders}
+                onChanged={loadDecoders}
+                onOpen={id => onNavigate({name: 'decoderSettings', id})}
+                showHiddenSwitch
+              />
+            </View>
+          )}
+        </>
       ) : (
         <>
           <Text style={styles.title2}>Appearance</Text>
@@ -505,6 +534,14 @@ function makeStyles(theme: Theme) {
       fontWeight: '700',
       marginBottom: 20,
       color: theme.text,
+    },
+    decoderSection: {
+      marginTop: 24,
+    },
+    decoderHint: {
+      fontSize: 12,
+      color: theme.textMuted,
+      marginBottom: 10,
     },
     title2: {
       fontSize: 15,

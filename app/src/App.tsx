@@ -21,6 +21,7 @@ import {PixelField} from './components/PixelField';
 import {pendingNav} from './notifications/pendingNav';
 import {Route} from './routes';
 import {AddStationScreen} from './screens/AddStationScreen';
+import {AddDecoderScreen, DecoderSettingsScreen} from './screens/DecoderScreens';
 import {CommandsScreen} from './screens/CommandsScreen';
 import {SettingsScreen} from './screens/SettingsScreen';
 import {StationDetailScreen} from './screens/StationDetailScreen';
@@ -37,6 +38,8 @@ const TITLES: Record<Route['name'], string> = {
   stationSettings: 'Data Points',
   commands: 'Commands',
   addStation: 'Add Station',
+  addDecoder: 'Image Decode Model',
+  decoderSettings: 'Image Decode Model',
   settings: 'Settings',
 };
 
@@ -541,7 +544,11 @@ function AppInner(): React.JSX.Element {
         )}
         {route.name === 'commands' && <CommandsScreen />}
         {route.name === 'addStation' && <AddStationScreen onNavigate={navigate} />}
-        {route.name === 'settings' && <SettingsScreen />}
+        {route.name === 'addDecoder' && <AddDecoderScreen onNavigate={navigate} />}
+        {route.name === 'decoderSettings' && (
+          <DecoderSettingsScreen key={route.id} decoderId={route.id} onNavigate={navigate} />
+        )}
+        {route.name === 'settings' && <SettingsScreen onNavigate={navigate} />}
       </Animated.View>
 
     </SafeAreaView>

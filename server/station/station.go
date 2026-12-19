@@ -144,7 +144,11 @@ func (s *Service) Prompt(ctx context.Context, id uint, text string, files []open
 			return nil, err
 		}
 	}
-	msgID, err := s.oc.Prompt(ctx, st.OpencodeSessionID, text, files, opencode.Steer)
+	in, err := s.preparePrompt(ctx, st, text, files)
+	if err != nil {
+		return nil, err
+	}
+	msgID, err := s.oc.Prompt(ctx, st.OpencodeSessionID, in, opencode.Steer)
 	if err != nil {
 		return nil, err
 	}

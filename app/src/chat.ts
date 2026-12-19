@@ -32,7 +32,10 @@ export type Part =
   // An image in the transcript: a user's attachment, a tool's file output,
   // or one opencode's image_generate tool made. url is server-relative (see
   // api.mediaURL).
-  | {kind: 'image'; id: string; url: string; mime?: string; name?: string};
+  | {kind: 'image'; id: string; url: string; mime?: string; name?: string}
+  // What an image decode model saw in the image part before it (the
+  // station's model got this text instead of the image). name: the decoder.
+  | {kind: 'decoded'; id: string; text: string; name?: string};
 
 export interface Turn {
   messageID: string;
@@ -263,6 +266,8 @@ function partFromEvent(evt: EventMsg, id: string): Part | null {
     case 'image':
       if (!evt.url) return null;
       return {kind: 'image', id, url: evt.url, mime: evt.mime, name: evt.name};
+    case 'decoded':
+      return {kind: 'decoded', id, text: evt.text ?? '', name: evt.name};
     default:
       return null;
   }

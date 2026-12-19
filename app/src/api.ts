@@ -42,6 +42,9 @@ export interface Station {
   // when empty) instead of stopping on the error.
   auto_mode: boolean;
   auto_continue_prompt: string;
+  // The image decode model this station uses (see ImageDecoder); null
+  // follows the default.
+  image_decoder_id: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -242,6 +245,8 @@ export function updateStation(
     top_bar_actions?: TopBarActionKey[];
     auto_mode?: boolean;
     auto_continue_prompt?: string;
+    // 0 goes back to the default decoder.
+    image_decoder_id?: number;
   },
 ): Promise<Station> {
   return request<Station>(`/stations/${id}`, {
@@ -356,6 +361,63 @@ export function getStationHistory(id: number, before?: string, limit = 5): Promi
 
 export function listProviders(): Promise<OpencodeProvidersResponse> {
   return request<OpencodeProvidersResponse>('/providers');
+}
+
+// An image decode model: a vision model that describes images for a station
+// whose own model can't take them (see server/station/decode.go). The server
+// sends it the images and passes its description to the station's model.
+// One is the default; a station can bind its own.
+export interface ImageDecoder {
+  id: number;
+  name: string;
+  provider_id: string;
+  model_id: string;
+  // What the decoder is asked; empty uses the server's default prompt.
+  prompt: string;
+  is_default: boolean;
+  // Off the home screen; still usable.
+  hidden: boolean;
+  position: number;
+}
+
+export interface DecodersResponse {
+  decoders: ImageDecoder[];
+  default_prompt: string;
+}
+
+export function listDecoders(): Promise<DecodersResponse> {
+  return request<DecodersResponse>('/decoders');
+}
+
+export function createDecoder(params: {
+  name: string;
+  provider_id: string;
+  model_id: string;
+  prompt?: string;
+}): Promise<ImageDecoder> {
+  return request<ImageDecoder>('/decoders', {method: 'POST', body: JSON.stringify(params)});
+}
+
+export function updateDecoder(
+  id: number,
+  updates: {name?: string; prompt?: string; hidden?: boolean},
+): Promise<ImageDecoder> {
+  return request<ImageDecoder>(`/decoders/${id}`, {method: 'PATCH', body: JSON.stringify(updates)});
+}
+
+export function setDefaultDecoder(id: number): Promise<ImageDecoder> {
+  return request<ImageDecoder>(`/decoders/${id}/default`, {method: 'POST'});
+}
+
+export function deleteDecoder(id: number): Promise<void> {
+  return request<void>(`/decoders/${id}`, {method: 'DELETE'});
+}
+
+// The decoder a station uses: its own, else the default. null: none.
+export function decoderFor(station: Station, decoders: ImageDecoder[]): ImageDecoder | null {
+  return (
+    decoders.find(d => d.id === station.image_decoder_id) ?? decoders.find(d => d.is_default) ?? null
+  );
 }
 
 export function testProviderConnection(params: {

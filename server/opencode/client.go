@@ -129,14 +129,25 @@ type PromptFile struct {
 	Name string `json:"name,omitempty"`
 }
 
+// PromptInput is one user message: Text is what the model reads, Files are
+// attached inline (images, for a model that takes image input), Metadata is
+// stored on the message for clients only — the model never sees it.
+type PromptInput struct {
+	Text     string
+	Files    []PromptFile
+	Metadata map[string]any
+}
+
 // Prompt adds a user message to the session and returns at once with its
-// message ID; the reply streams in on the event stream. files are attached
-// inline (images, for a model that takes image input).
-func (c *Client) Prompt(ctx context.Context, sessionID, text string, files []PromptFile, delivery Delivery) (string, error) {
-	body := map[string]any{"text": text, "delivery": string(delivery)}
-	if len(files) > 0 {
-		atts := make([]map[string]any, 0, len(files))
-		for _, f := range files {
+// message ID; the reply streams in on the event stream.
+func (c *Client) Prompt(ctx context.Context, sessionID string, in PromptInput, delivery Delivery) (string, error) {
+	body := map[string]any{"text": in.Text, "delivery": string(delivery)}
+	if len(in.Metadata) > 0 {
+		body["metadata"] = in.Metadata
+	}
+	if len(in.Files) > 0 {
+		atts := make([]map[string]any, 0, len(in.Files))
+		for _, f := range in.Files {
 			a := map[string]any{"uri": "data:" + f.Mime + ";base64," + f.Data}
 			if f.Name != "" {
 				a["name"] = f.Name

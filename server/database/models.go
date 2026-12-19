@@ -52,10 +52,13 @@ type Station struct {
 	// context window on its own: compact, then send AutoContinuePrompt (or
 	// station.DefaultContinuePrompt when that's empty) — see
 	// station.Service.RunAutoMode.
-	AutoMode           bool      `gorm:"not null;default:false" json:"auto_mode"`
-	AutoContinuePrompt string    `gorm:"not null;default:''" json:"auto_continue_prompt"`
-	CreatedAt          time.Time `json:"created_at"`
-	UpdatedAt          time.Time `json:"updated_at"`
+	AutoMode           bool   `gorm:"not null;default:false" json:"auto_mode"`
+	AutoContinuePrompt string `gorm:"not null;default:''" json:"auto_continue_prompt"`
+	// ImageDecoderID binds the image decoder (see ImageDecoder) this station
+	// uses when its own model can't take images; nil follows the default.
+	ImageDecoderID *uint     `json:"image_decoder_id"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 // MetricSource is one external "Super Galleon Station Standard API" endpoint

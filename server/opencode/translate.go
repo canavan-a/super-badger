@@ -24,6 +24,8 @@ import (
 //	                   compaction       status: running|completed|failed, reason, error?
 //	                   notice           text
 //	                   image            url (on this server, see media.go), mime, name?
+//	                   decoded          text (an image decoder's description of the
+//	                                    image part before it), name (the decoder)
 //	status           {status: busy|idle|retry, attempt?, at?, error?}
 //	compaction       {phase: started|ended|failed, reason: auto|manual, error?}
 //	usage            {tokens (last step: what the context holds now), cost (session total), contextLimit?}
@@ -303,7 +305,14 @@ func (s *sessionState) inboxEvent(sid string) Event {
 	items := []InboxItem{}
 	for _, id := range s.inboxOrder {
 		if it, ok := s.inbox[id]; ok && !it.synthetic {
-			items = append(items, InboxItem{ID: id, Text: it.text, Images: countImages(it.files)})
+			text, nImages := it.text, countImages(it.files)
+			if meta := readSBMeta(it.metadata); meta != nil {
+				if meta.Text != nil {
+					text = *meta.Text
+				}
+				nImages += len(meta.Images)
+			}
+			items = append(items, InboxItem{ID: id, Text: text, Images: nImages})
 		}
 	}
 	return Event{Type: "inbox", SessionID: sid, Items: items}
@@ -624,8 +633,26 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 	for _, m := range msgs {
 		switch m.Type {
 		case "user":
+			meta := readSBMeta(m.Metadata)
+			text := m.Text
+			if meta != nil && meta.Text != nil {
+				// What the user typed; the model got it with the image
+				// descriptions appended (see station/decode.go).
+				text = *meta.Text
+			}
 			add(Event{Type: "msg", MessageID: m.ID, Role: "user", Done: true, Time: m.Time.Created})
-			add(Event{Type: "part", MessageID: m.ID, PartID: textPartID(m.ID, "text", 0), Kind: "text", Text: m.Text})
+			add(Event{Type: "part", MessageID: m.ID, PartID: textPartID(m.ID, "text", 0), Kind: "text", Text: text})
+			if meta != nil {
+				for i, img := range meta.Images {
+					if id, ok := registerAttachment(img); ok {
+						add(Event{Type: "part", MessageID: m.ID, PartID: m.ID + "/decoded-image/" + strconv.Itoa(i), Kind: "image", URL: MediaURL(id), Mime: img.Mime, Name: img.Name})
+					}
+					if i < len(meta.Decoded) {
+						d := meta.Decoded[i]
+						add(Event{Type: "part", MessageID: m.ID, PartID: m.ID + "/decoded/" + strconv.Itoa(i), Kind: "decoded", Text: d.Text, Name: d.Decoder})
+					}
+				}
+			}
 			for i, f := range m.Files {
 				partID := m.ID + "/file/" + strconv.Itoa(i)
 				if IsImageMime(f.Mime) {
@@ -749,6 +776,31 @@ type inboxItem struct {
 	synthetic         bool
 	files             []FileAttachment
 	metadata          json.RawMessage
+}
+
+// sbMeta is super-badger's own fields on a user message's metadata, set
+// when an image decoder described its images (station/decode.go): what the
+// user typed, the images, and each one's description.
+type sbMeta struct {
+	Text    *string          `json:"text"`
+	Images  []FileAttachment `json:"images"`
+	Decoded []struct {
+		Decoder string `json:"decoder"`
+		Text    string `json:"text"`
+	} `json:"decoded"`
+}
+
+func readSBMeta(raw json.RawMessage) *sbMeta {
+	if len(raw) == 0 {
+		return nil
+	}
+	var wrap struct {
+		SB *sbMeta `json:"superbadger"`
+	}
+	if json.Unmarshal(raw, &wrap) != nil {
+		return nil
+	}
+	return wrap.SB
 }
 
 func countImages(files []FileAttachment) int {

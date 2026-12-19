@@ -29,6 +29,9 @@ type fakeOpencode struct {
 	created    []string
 	messages   map[string][]opencode.Message // newest first
 	contextLim int
+	modelInput []string         // model m's input modalities (nil: text only)
+	providers  []map[string]any // GET /api/provider
+	bodies     []map[string]any // every prompt body, as sent
 }
 
 func (f *fakeOpencode) handler() http.Handler {
@@ -66,13 +69,17 @@ func (f *fakeOpencode) handler() http.Handler {
 		wrap(w, map[string]any{"id": r.PathValue("id"), "cost": 0.5})
 	})
 	mux.HandleFunc("POST /api/session/{id}/prompt", func(w http.ResponseWriter, r *http.Request) {
+		var raw map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&raw)
 		var body struct {
-			Text     string `json:"text"`
-			Delivery string `json:"delivery"`
+			Text     string
+			Delivery string
 		}
-		_ = json.NewDecoder(r.Body).Decode(&body)
+		body.Text, _ = raw["text"].(string)
+		body.Delivery, _ = raw["delivery"].(string)
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		f.bodies = append(f.bodies, raw)
 		if notFound(w, r.PathValue("id")) {
 			return
 		}
@@ -124,7 +131,21 @@ func (f *fakeOpencode) handler() http.Handler {
 	mux.HandleFunc("GET /api/model", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		wrap(w, []map[string]any{{"id": "m", "providerID": "p", "enabled": true, "limit": map[string]int{"context": f.contextLim, "output": 2048}}})
+		input := f.modelInput
+		if input == nil {
+			input = []string{"text"}
+		}
+		wrap(w, []map[string]any{{"id": "m", "providerID": "p", "enabled": true, "limit": map[string]int{"context": f.contextLim, "output": 2048},
+			"capabilities": map[string]any{"input": input, "output": []string{"text"}}}})
+	})
+	mux.HandleFunc("GET /api/provider", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		out := f.providers
+		if out == nil {
+			out = []map[string]any{}
+		}
+		wrap(w, out)
 	})
 	return mux
 }

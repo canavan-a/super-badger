@@ -18,6 +18,10 @@ import {
   getStation,
   getStationDataPoints,
   hideStationDataPoint,
+  ImageDecoder,
+  listDecoders,
+  listProviders,
+  modelAcceptsImages,
   reorderStationDataPoints,
   Station,
   StationDataPoint,
@@ -173,6 +177,27 @@ export function StationSettingsScreen({
   }, [station?.auto_continue_prompt]);
 
   const toggleAutoMode = (enabled: boolean) => writeStation({auto_mode: enabled}, {auto_mode: enabled});
+
+  // Which image decode model this station sends images through when its
+  // own model can't see them (null: the default).
+  const [decoders, setDecoders] = useState<ImageDecoder[]>([]);
+  const [seesImages, setSeesImages] = useState(false);
+  const providerId = station?.provider_id;
+  const modelId = station?.model_id;
+  useEffect(() => {
+    listDecoders()
+      .then(res => setDecoders(res.decoders))
+      .catch(() => setDecoders([]));
+  }, []);
+  useEffect(() => {
+    if (!providerId || !modelId) return;
+    listProviders()
+      .then(res => setSeesImages(modelAcceptsImages(res, providerId, modelId)))
+      .catch(() => setSeesImages(false));
+  }, [providerId, modelId]);
+  const bindDecoder = (id: number | null) =>
+    writeStation({image_decoder_id: id ?? 0}, {image_decoder_id: id});
+  const defaultDecoder = decoders.find(d => d.is_default);
 
   const saveContinuePrompt = () => writeStation({auto_continue_prompt: continueDraft.trim()});
 
@@ -418,6 +443,40 @@ export function StationSettingsScreen({
             </View>
           </>
         ) : null}
+      </View>
+
+      <View style={styles.card}>
+        <Text style={styles.label}>Image decode model</Text>
+        <Text style={styles.hint}>
+          {seesImages
+            ? "This station's model takes images itself, so images go straight to it. The choice below only applies if its model changes."
+            : "This station's model can't see images. Images you attach are described by this model first, and the description is sent on as text."}
+        </Text>
+        {decoders.length === 0 ? (
+          <Text style={styles.hint}>None yet: add one with + → New image decode model.</Text>
+        ) : (
+          <View style={styles.decoderChips}>
+            <Pressable
+              style={[styles.decoderChip, station?.image_decoder_id == null && styles.decoderChipSelected]}
+              onPress={() => bindDecoder(null)}>
+              <Text
+                style={[styles.decoderChipText, station?.image_decoder_id == null && styles.decoderChipTextSelected]}>
+                Default{defaultDecoder ? ` (${defaultDecoder.name})` : ''}
+              </Text>
+            </Pressable>
+            {decoders.map(d => (
+              <Pressable
+                key={d.id}
+                style={[styles.decoderChip, station?.image_decoder_id === d.id && styles.decoderChipSelected]}
+                onPress={() => bindDecoder(d.id)}>
+                <Text
+                  style={[styles.decoderChipText, station?.image_decoder_id === d.id && styles.decoderChipTextSelected]}>
+                  {d.name}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        )}
       </View>
 
       {station ? (
@@ -785,6 +844,31 @@ function makeStyles(theme: Theme) {
     hint: {
       fontSize: 12,
       color: theme.textMuted,
+    },
+    decoderChips: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    decoderChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.surface,
+    },
+    decoderChipSelected: {
+      backgroundColor: theme.primary,
+      borderColor: theme.primary,
+    },
+    decoderChipText: {
+      fontSize: 13,
+      color: theme.text,
+    },
+    decoderChipTextSelected: {
+      color: theme.primaryText,
+      fontWeight: '600',
     },
     card: {
       borderWidth: 1,

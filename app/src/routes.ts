@@ -8,4 +8,6 @@ export type Route =
   | {name: 'stationSettings'; id: number}
   | {name: 'commands'}
   | {name: 'addStation'}
+  | {name: 'addDecoder'}
+  | {name: 'decoderSettings'; id: number}
   | {name: 'settings'};

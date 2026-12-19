@@ -56,7 +56,7 @@ func NewRouter(svc *station.Service, oc *opencode.Client, mv *mullvad.Client, br
 	r.GET("/stations", listStations(svc))
 	r.PUT("/stations/layout", updateStationLayout(db))
 	r.GET("/stations/:id", getStation(svc))
-	r.PATCH("/stations/:id", updateStation(svc))
+	r.PATCH("/stations/:id", updateStation(svc, db))
 	r.DELETE("/stations/:id", deleteStation(svc))
 	r.POST("/stations/:id/prompt", promptStation(svc))
 	r.POST("/stations/:id/reset", resetStation(svc))
@@ -87,6 +87,13 @@ func NewRouter(svc *station.Service, oc *opencode.Client, mv *mullvad.Client, br
 
 	r.GET("/media/:id", getMedia(oc))
 
+	// Image decoders (see api/decoders.go).
+	r.GET("/decoders", listDecoders(db))
+	r.POST("/decoders", createDecoder(svc))
+	r.PATCH("/decoders/:id", updateDecoder(db))
+	r.DELETE("/decoders/:id", deleteDecoder(db))
+	r.POST("/decoders/:id/default", setDefaultDecoder(db))
+
 	r.GET("/providers", listProviders(oc))
 	r.GET("/models", listModels(oc))
 	r.GET("/limits", listLimits(oc, db))
@@ -107,7 +114,7 @@ func NewRouter(svc *station.Service, oc *opencode.Client, mv *mullvad.Client, br
 func parseID(c *gin.Context) (uint, bool) {
 	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid station id"})
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
 		return 0, false
 	}
 	return uint(id), true
@@ -212,7 +219,7 @@ var topBarActionKeys = map[string]bool{
 	"tokens":  true,
 }
 
-func updateStation(svc *station.Service) gin.HandlerFunc {
+func updateStation(svc *station.Service, db *gorm.DB) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		id, ok := parseID(c)
 		if !ok {
@@ -225,6 +232,8 @@ func updateStation(svc *station.Service) gin.HandlerFunc {
 			TopBarActions      []string `json:"top_bar_actions"`
 			AutoMode           *bool    `json:"auto_mode"`
 			AutoContinuePrompt *string  `json:"auto_continue_prompt"`
+			// The image decoder this station uses; 0 goes back to the default.
+			ImageDecoderID *uint `json:"image_decoder_id"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -269,6 +278,17 @@ func updateStation(svc *station.Service) gin.HandlerFunc {
 		}
 		if body.AutoContinuePrompt != nil {
 			updates["auto_continue_prompt"] = strings.TrimSpace(*body.AutoContinuePrompt)
+		}
+		if body.ImageDecoderID != nil {
+			if *body.ImageDecoderID == 0 {
+				updates["image_decoder_id"] = nil
+			} else {
+				if _, err := database.GetImageDecoder(db, *body.ImageDecoderID); err != nil {
+					c.JSON(http.StatusBadRequest, gin.H{"error": "unknown image decoder"})
+					return
+				}
+				updates["image_decoder_id"] = *body.ImageDecoderID
+			}
 		}
 		st, err := svc.Update(id, updates)
 		if err != nil {

@@ -1,11 +1,12 @@
-import React, {useState} from 'react';
+import React, {useCallback, useEffect, useState} from 'react';
 import {ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View} from 'react-native';
 
-import {Command, Station} from '../api';
+import {Command, ImageDecoder, listDecoders, Station} from '../api';
 import {Icon} from '../components/Icon';
 import {Overlay} from '../components/Overlay';
 import {PixelField} from '../components/PixelField';
 import {StationCard} from '../components/StationCard';
+import {DecoderList} from './DecoderScreens';
 import {Route} from '../routes';
 import {Theme, useTheme} from '../theme';
 
@@ -27,6 +28,18 @@ export function StationsHomeScreen({
   const theme = useTheme();
   const styles = makeStyles(theme);
   const [addOpen, setAddOpen] = useState(false);
+  // Image decode models (see api.ImageDecoder), listed under the stations;
+  // tapping one makes it the default. Hidden ones are left off.
+  const [decoders, setDecoders] = useState<ImageDecoder[]>([]);
+  const loadDecoders = useCallback(() => {
+    listDecoders()
+      .then(res => setDecoders(res.decoders))
+      .catch(() => {
+        // Nice-to-have here; the stations list shows the server's state.
+      });
+  }, []);
+  useEffect(loadDecoders, [loadDecoders]);
+  const visibleDecoders = decoders.filter(d => !d.hidden);
 
   const go = (route: Route) => {
     setAddOpen(false);
@@ -43,6 +56,18 @@ export function StationsHomeScreen({
         renderItem={({item}) => (
           <StationCard station={item} onPress={() => onNavigate({name: 'stationDetail', id: item.id})} />
         )}
+        ListFooterComponent={
+          visibleDecoders.length > 0 ? (
+            <View style={styles.decoders}>
+              <Text style={styles.sectionTitle}>Image decode models</Text>
+              <DecoderList
+                decoders={visibleDecoders}
+                onChanged={loadDecoders}
+                onOpen={id => onNavigate({name: 'decoderSettings', id})}
+              />
+            </View>
+          ) : null
+        }
         ListEmptyComponent={
           loading ? (
             <ActivityIndicator style={styles.spinner} color={theme.text} />
@@ -68,6 +93,10 @@ export function StationsHomeScreen({
           <Pressable style={styles.sheetRow} onPress={() => go({name: 'addStation'})}>
             <Icon name="plus" size={18} color={theme.text} />
             <Text style={styles.sheetText}>New station</Text>
+          </Pressable>
+          <Pressable style={styles.sheetRow} onPress={() => go({name: 'addDecoder'})}>
+            <Icon name="image" size={18} color={theme.text} />
+            <Text style={styles.sheetText}>New image decode model</Text>
           </Pressable>
           {/* Only when the metric endpoints actually advertise commands, so
               it never opens an empty screen. */}
@@ -97,6 +126,16 @@ function makeStyles(theme: Theme) {
     },
     spinner: {
       marginTop: 40,
+    },
+    decoders: {
+      marginTop: 18,
+      gap: 8,
+    },
+    sectionTitle: {
+      fontSize: 12,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      color: theme.textMuted,
     },
     empty: {
       alignItems: 'center',

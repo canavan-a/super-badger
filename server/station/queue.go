@@ -140,6 +140,18 @@ func (s *Service) EnqueueFiles(id uint, text string, files []opencode.PromptFile
 	if err := ValidateFiles(files); err != nil {
 		return err
 	}
+	if len(files) > 0 {
+		st, err := database.GetStation(s.db, id)
+		if err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		err = s.checkImages(ctx, st)
+		cancel()
+		if err != nil {
+			return err
+		}
+	}
 	filesJSON := ""
 	if len(files) > 0 {
 		b, err := json.Marshal(files)
@@ -211,7 +223,14 @@ func (s *Service) drain(ctx context.Context, id uint) {
 				log.Printf("[station %d] queue: message %d: bad files: %v", id, m.ID, err)
 			}
 		}
-		if err := s.promptWithRecovery(ctx, &st, m.Text, files); err != nil {
+		// Images for a model that can't see them are described by the
+		// station's image decoder first (see decode.go). A decoder that
+		// fails leaves the message queued, like a failed send.
+		in, err := s.preparePrompt(ctx, st, m.Text, files)
+		if err == nil {
+			err = s.promptWithRecovery(ctx, &st, in)
+		}
+		if err != nil {
 			log.Printf("[station %d] queue: send: %v", id, err)
 			if rerr := database.RestoreQueue(s.db, msgs[i:]); rerr != nil {
 				log.Printf("[station %d] queue: restore: %v", id, rerr)
@@ -227,14 +246,14 @@ func (s *Service) drain(ctx context.Context, id uint) {
 // has none (the opencode 2 cutover cleared them all). If opencode no longer
 // has the session (its storage was reset), it replaces it with a fresh one
 // and retries once, telling subscribers what's happening.
-func (s *Service) promptWithRecovery(ctx context.Context, st *database.Station, text string, files []opencode.PromptFile) error {
+func (s *Service) promptWithRecovery(ctx context.Context, st *database.Station, in opencode.PromptInput) error {
 	if st.OpencodeSessionID == "" {
 		if err := s.activate(ctx, st); err != nil {
 			return fmt.Errorf("couldn't start a session: %w", err)
 		}
 		s.publish(st.ID, SessionChanged{SessionID: st.OpencodeSessionID})
 	}
-	_, err := s.oc.Prompt(ctx, st.OpencodeSessionID, text, files, opencode.Steer)
+	_, err := s.oc.Prompt(ctx, st.OpencodeSessionID, in, opencode.Steer)
 	if err == nil || !opencode.IsSessionNotFound(err) {
 		return err
 	}
@@ -246,7 +265,7 @@ func (s *Service) promptWithRecovery(ctx context.Context, st *database.Station, 
 	// Tells clients to discard the transcript they're showing — it belongs
 	// to the now-dead session, not this new one.
 	s.publish(st.ID, map[string]any{"type": "session_reset"})
-	_, err = s.oc.Prompt(ctx, st.OpencodeSessionID, text, files, opencode.Steer)
+	_, err = s.oc.Prompt(ctx, st.OpencodeSessionID, in, opencode.Steer)
 	return err
 }
 
