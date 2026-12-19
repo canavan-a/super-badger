@@ -16,7 +16,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 
 import type {HeaderInfo} from '../App';
 import {
@@ -1151,34 +1150,10 @@ function InvertedChatList({
   );
 }
 
-// A soft fade over one edge of the transcript, so text dissolves into the
-// header above and the composer below instead of being cut off.
-function EdgeFade({edge, color, height}: {edge: 'top' | 'bottom'; color: string; height: number}): React.JSX.Element {
-  const id = `fade-${edge}`;
-  return (
-    <View pointerEvents="none" style={[edge === 'top' ? fadeStyles.top : fadeStyles.bottom, {height}]}>
-      <Svg width="100%" height="100%">
-        <Defs>
-          <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={color} stopOpacity={edge === 'top' ? 1 : 0} />
-            <Stop offset="1" stopColor={color} stopOpacity={edge === 'top' ? 0 : 1} />
-          </LinearGradient>
-        </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
-      </Svg>
-    </View>
-  );
-}
-
-const fadeStyles = StyleSheet.create({
-  top: {position: 'absolute', top: 0, left: 0, right: 0},
-  bottom: {position: 'absolute', bottom: 0, left: 0, right: 0},
-});
-
 // The transcript: the station-list constellation behind it, the list for
-// the platform, edge fades, and the long-press text sheet.
+// the platform, and the long-press text sheet.
 function ChatList(props: ChatListProps): React.JSX.Element {
-  const {styles, theme} = props;
+  const {styles} = props;
   // Long-press on a turn opens its text in a sheet where it can be
   // highlighted/copied. In-place `selectable` Text wasn't enough: each
   // markdown paragraph is its own Text, and Android can't extend a
@@ -1189,8 +1164,6 @@ function ChatList(props: ChatListProps): React.JSX.Element {
     <View style={styles.chatContainer}>
       <PixelField />
       <List {...props} onLongPress={setSelectionText} />
-      <EdgeFade edge="top" color={theme.bg} height={18} />
-      <EdgeFade edge="bottom" color={theme.bg} height={22} />
       <Modal
         visible={selectionText !== null}
         transparent
