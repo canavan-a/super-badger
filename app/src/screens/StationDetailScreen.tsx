@@ -1027,10 +1027,29 @@ function QueueView({
 //   or flashes (the natural-order list had to scrollToOffset after every
 //   size change, a frame behind).
 // - Scrolled up, maintainVisibleContentPosition keeps what you're reading
-//   in place while the reply below it grows; a new turn arriving while
-//   you're within autoscrollToTopThreshold of the bottom brings you along.
+//   in place while the reply below it grows or a new turn arrives (see
+//   HOLD_POSITION).
 // - Older history is appended at the far end (the top of the screen), which
 //   doesn't move anything on screen, so it pages in with plain onEndReached.
+
+// How far up (px) counts as scrolled away from the latest turn.
+const DETACH_OFFSET = 16;
+
+// maintainVisibleContentPosition anchors the first content child from
+// minIndexForVisible on that reaches into view, and scrolls by however much
+// that child moved. Child 0 is the list header (the queue), child 1 the
+// newest turn (the reply streaming in), child 2 the turn before it.
+//
+// At the bottom: the header is the anchor and never moves, so nothing is
+// compensated and a growing reply or a new turn stays in view.
+const FOLLOW_LATEST = {minIndexForVisible: 0};
+// Scrolled up: anchoring the streaming reply itself held nothing still. Its
+// frame starts at the bottom edge (the list is inverted) and only its far
+// end grows, so the text on screen slid up with every token. From child 2
+// on, the anchor is a turn the reply pushes along, and the scroll moves
+// with it: what you're reading stays put while the reply grows below.
+const HOLD_POSITION = {minIndexForVisible: 2};
+
 function InvertedChatList({
   chat,
   queue,
@@ -1052,9 +1071,16 @@ function InvertedChatList({
   const offset = useRef(0);
   const [showJump, setShowJump] = useState(false);
   const showJumpRef = useRef(false);
+  const [detached, setDetached] = useState(false);
+  const detachedRef = useRef(false);
   const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const {contentOffset, layoutMeasurement} = e.nativeEvent;
     offset.current = contentOffset.y;
+    const away = contentOffset.y > DETACH_OFFSET;
+    if (away !== detachedRef.current) {
+      detachedRef.current = away;
+      setDetached(away);
+    }
     // State only on crossings, not every tick.
     const far = contentOffset.y > layoutMeasurement.height * 0.75;
     if (far !== showJumpRef.current) {
@@ -1096,7 +1122,7 @@ function InvertedChatList({
         contentContainerStyle={styles.chatContentInverted}
         onScroll={handleScroll}
         scrollEventThrottle={32}
-        maintainVisibleContentPosition={{minIndexForVisible: 0, autoscrollToTopThreshold: 80}}
+        maintainVisibleContentPosition={detached ? HOLD_POSITION : FOLLOW_LATEST}
         onEndReached={onEndReached}
         onEndReachedThreshold={1.5}
         keyboardShouldPersistTaps="handled"
