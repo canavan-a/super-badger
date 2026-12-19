@@ -66,7 +66,7 @@ All three talk only to the server's REST + WebSocket API.
 
 ```sh
 nix profile install github:canavan-a/super-badger#superbadger
-superbadger --server http://badger-host:8080 --token <token>   # or set both in Settings
+superbadger --server http://galleon-host:8080 --token <token>   # or set both in Settings
 ```
 
 ## Running it
