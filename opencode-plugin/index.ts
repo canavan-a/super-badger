@@ -20,14 +20,24 @@
 //    summary is recorded as-is). If even that fails, super-badger rolls the
 //    station over to a new session.
 //
-// 3. super-badger's agent tools (generate_image, show_image, decode_image,
-//    ...; see server/station/tools.go). This plugin knows nothing about any
+// 3. super-badger's agent tools (show_image, decode_image, ...; see
+//    server/station/tools.go). This plugin knows nothing about any
 //    of them: it registers whatever GET <superbadgerURL>/internal/tools lists
 //    (name, description, JSON Schema input) and relays each call to
 //    POST <superbadgerURL>/internal/tools/<name>, which does the work and
 //    answers {content, metadata} or {error}. Which tools are on, and their
 //    settings (endpoints, models), live in super-badger and are edited in
 //    the app; a change shows up here on the next poll.
+//
+// 4. The image model behind opencode's own image tool (generate_image,
+//    offered while an image model exists). It's set up in the app: this
+//    plugin registers whatever GET <superbadgerURL>/internal/image-model
+//    returns as a provider with one image model, and nothing when it returns
+//    null, which takes opencode's image tool away with it. opencode's own
+//    catalog image models (opencode.ai's cloud ones) are dropped: without a
+//    pinned model opencode's tool takes the first image model it finds, and
+//    that would otherwise send prompts to the cloud. (An image model declared
+//    in opencode's config stays; that's an explicit choice.)
 //
 // Options (opencode.json `plugins: [{ package, options }]`), all optional:
 //   superbadgerURL   e.g. "http://127.0.0.1:8081" - per-model overrides and tools
@@ -37,6 +47,16 @@
 //   maxOutput        cap for the derived output limit, default 8192
 import { Plugin } from "@opencode/plugin"
 import { readFileSync } from "node:fs"
+
+// The image model super-badger has set up (GET /internal/image-model).
+interface ImageModel {
+  providerID: string
+  package: string
+  baseURL: string
+  apiKey: string
+  modelID: string
+  name: string
+}
 
 // A tool as super-badger lists it (GET /internal/tools).
 interface ToolDef {
@@ -184,8 +204,64 @@ export default Plugin.define({
       await ctx.tool.reload()
     }
 
+    // ---- image model ----
+
+    let imageModel: ImageModel | null = null
+    let imageKey = "null"
+
+    // undefined: couldn't ask (keep what's registered).
+    const loadImageModel = async (): Promise<ImageModel | null | undefined> => {
+      if (!sbURL) return null
+      try {
+        const res = await fetch(`${sbURL}/internal/image-model`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS), headers: sbHeaders() })
+        if (!res.ok) return undefined
+        const body: any = await res.json()
+        const m = body?.model
+        return m && typeof m.providerID === "string" && typeof m.modelID === "string" && typeof m.baseURL === "string" ? m : null
+      } catch {
+        return undefined
+      }
+    }
+
+    await ctx.provider.transform((editor: any) => {
+      const m = imageModel
+      if (!m) return
+      editor.update(m.providerID, (p: any) => {
+        p.name = m.name
+        p.package = m.package
+        p.settings = { ...p.settings, baseURL: m.baseURL, apiKey: m.apiKey }
+      })
+      editor.models.update(m.providerID, m.modelID, (d: any) => {
+        d.type = "image"
+        d.name = m.name
+        d.capabilities = { ...d.capabilities, input: ["text"], output: ["image"] }
+      })
+    })
+
+    await ctx.model.transform((editor: any) => {
+      const m = imageModel
+      for (const d of editor.list()) {
+        if (d.type !== "image") continue
+        if (m && d.providerID === m.providerID && d.id === m.modelID) continue
+        editor.remove(d.providerID, d.id)
+      }
+    })
+
+    const refreshImageModel = async () => {
+      const next = await loadImageModel()
+      if (next === undefined) return
+      const key = JSON.stringify(next)
+      if (key === imageKey) return
+      imageModel = next
+      imageKey = key
+      debug("image model changed", next && `${next.providerID}/${next.modelID}`)
+      await ctx.provider.reload()
+      await ctx.model.reload()
+    }
+
     const refresh = async () => {
       await refreshTools().catch((e) => console.error("superbadger: tools refresh failed", e))
+      await refreshImageModel().catch((e) => console.error("superbadger: image model refresh failed", e))
       const [detected, ov] = await Promise.all([detect(), loadOverrides()])
       const changed =
         JSON.stringify([...detected].sort()) !== JSON.stringify([...byProvider].sort()) ||

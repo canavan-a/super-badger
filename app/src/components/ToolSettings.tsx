@@ -1,20 +1,17 @@
 import React, {useCallback, useEffect, useMemo, useState} from 'react';
 import {ActivityIndicator, Pressable, StyleSheet, Switch, Text, TextInput, View} from 'react-native';
 
-import {AgentTool, listProviders, listTools, OpencodeProvidersResponse, saveTool, ToolField} from '../api';
+import {AgentTool, listTools, saveTool, ToolField} from '../api';
 import {Theme, useTheme} from '../theme';
 
 // Settings → Tools: the agent tools super-badger offers opencode's models
 // (server/station/tools.go). Each one's settings come from the server as a
-// list of fields, so this knows no tool by name; the one exception is the
-// shortcut that fills an endpoint/model from opencode's configured image
-// models, offered for any tool with base_url and model fields.
+// list of fields, so this knows no tool by name.
 
 export function ToolSettings(): React.JSX.Element {
   const theme = useTheme();
   const styles = useMemo(() => makeStyles(theme), [theme]);
   const [tools, setTools] = useState<AgentTool[] | null>(null);
-  const [providers, setProviders] = useState<OpencodeProvidersResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(() => {
@@ -24,9 +21,6 @@ export function ToolSettings(): React.JSX.Element {
   }, []);
   useEffect(() => {
     load();
-    listProviders()
-      .then(setProviders)
-      .catch(() => setProviders(null));
   }, [load]);
 
   if (!tools) {
@@ -35,10 +29,11 @@ export function ToolSettings(): React.JSX.Element {
   return (
     <View style={styles.list}>
       <Text style={styles.intro}>
-        Tools the station's model can call. Changes reach opencode within a few seconds; nothing needs a restart.
+        What the station's model can do beyond chat. Changes reach opencode within a few seconds; nothing needs a
+        restart.
       </Text>
       {tools.map(t => (
-        <ToolCard key={t.name} tool={t} providers={providers} onSaved={setTools} styles={styles} theme={theme} />
+        <ToolCard key={t.name} tool={t} onSaved={setTools} styles={styles} theme={theme} />
       ))}
     </View>
   );
@@ -46,13 +41,11 @@ export function ToolSettings(): React.JSX.Element {
 
 function ToolCard({
   tool,
-  providers,
   onSaved,
   styles,
   theme,
 }: {
   tool: AgentTool;
-  providers: OpencodeProvidersResponse | null;
   onSaved: (tools: AgentTool[]) => void;
   styles: Styles;
   theme: Theme;
@@ -86,9 +79,6 @@ function ToolCard({
     }
   };
 
-  const hasEndpoint = tool.fields.some(f => f.key === 'base_url') && tool.fields.some(f => f.key === 'model');
-  const imageModels = hasEndpoint ? providers?.imageModels?.filter(m => m.baseURL) ?? [] : [];
-
   return (
     <View style={styles.card}>
       <View style={styles.rowBetween}>
@@ -98,7 +88,7 @@ function ToolCard({
           </Text>
           <Text style={styles.status}>
             {tool.offered
-              ? `On: the model has ${tool.name}`
+              ? tool.on_text
               : tool.enabled
                 ? `On, but not offered: ${tool.not_ready}`
                 : 'Off'}
@@ -110,30 +100,13 @@ function ToolCard({
 
       {open && (
         <View style={styles.fields}>
-          {imageModels.length > 0 && (
-            <View>
-              <Text style={styles.label}>Use one of opencode's image models</Text>
-              <View style={styles.chipRow}>
-                {imageModels.map(m => (
-                  <Pressable
-                    key={`${m.provider_id}/${m.model_id}`}
-                    style={[styles.chip, draft.base_url === m.baseURL && draft.model === m.model_id && styles.chipOn]}
-                    onPress={() => setDraft(d => ({...d, base_url: m.baseURL ?? '', model: m.model_id}))}>
-                    <Text style={styles.chipText}>
-                      {m.name || m.model_id} ({m.provider_id})
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          )}
           {tool.fields.map(f => (
             <FieldInput
               key={f.key}
               field={f}
               value={f.kind === 'secret' ? secrets[f.key] ?? '' : draft[f.key] ?? ''}
               placeholder={
-                f.key === 'description'
+                f.key === 'description' && tool.default_description
                   ? tool.default_description
                   : f.kind === 'secret' && tool.secrets_set.includes(f.key) && !clear.includes(f.key)
                     ? '•••••• (set; type to replace)'
@@ -241,17 +214,6 @@ function makeStyles(theme: Theme) {
       backgroundColor: theme.surface,
     },
     multiline: {minHeight: 80, textAlignVertical: 'top'},
-    chipRow: {flexDirection: 'row', flexWrap: 'wrap', gap: 8},
-    chip: {
-      paddingHorizontal: 10,
-      paddingVertical: 5,
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: theme.border,
-      backgroundColor: theme.surface,
-    },
-    chipOn: {borderColor: theme.primary},
-    chipText: {fontSize: 12, color: theme.text},
     error: {color: theme.danger, fontSize: 13},
     saveButton: {backgroundColor: theme.primary, borderRadius: 8, paddingVertical: 10, alignItems: 'center'},
     saveText: {color: theme.primaryText, fontWeight: '600'},

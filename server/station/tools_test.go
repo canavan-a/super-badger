@@ -36,75 +36,75 @@ func runTool(t *testing.T, svc *Service, name, input string) (ToolResult, error)
 
 func TestToolsOfferedOnlyWhenSetUp(t *testing.T) {
 	svc, _, _ := newTestService(t)
-	// generate_image needs an endpoint, decode_image a decoder.
+	// decode_image needs a decoder; the image model is never a relayed tool.
 	if got := toolNames(t, svc); got != "show_image" {
 		t.Fatalf("offered %q", got)
 	}
 	_ = database.CreateImageDecoder(svc.db, &database.ImageDecoder{Name: "d", ProviderID: "vis", ModelID: "x"})
-	if err := svc.SaveTool(ToolGenerateImage, true, map[string]string{"base_url": "http://img/v1", "model": "z", "api_key": "k"}, nil); err != nil {
+	if err := svc.SaveTool(ToolImageModel, true, map[string]string{"base_url": "http://img/v1", "model": "z"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, svc); got != "generate_image,show_image,decode_image" {
+	if got := toolNames(t, svc); got != "show_image,decode_image" {
 		t.Fatalf("offered %q", got)
+	}
+	if _, err := runTool(t, svc, ToolImageModel, `{}`); err != ErrUnknownTool {
+		t.Fatalf("running the image model: %v", err)
 	}
 	if err := svc.SaveTool(ToolShowImage, false, map[string]string{"description": "Mine."}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, svc); got != "generate_image,decode_image" {
+	if got := toolNames(t, svc); got != "decode_image" {
 		t.Fatalf("offered %q", got)
 	}
 	if _, err := runTool(t, svc, ToolShowImage, `{"path":"a.png"}`); err == nil || !strings.Contains(err.Error(), "turned off") {
 		t.Fatalf("err = %v", err)
 	}
-
-	// The app never gets a secret back, and saving without it keeps it.
-	tools, _ := svc.Tools(context.Background())
-	if tools[0].Config["api_key"] != "" || len(tools[0].SecretsSet) != 1 || tools[0].Config["size"] != "1024x1024" {
-		t.Fatalf("generate_image as the app sees it: %+v", tools[0])
-	}
-	_ = svc.SaveTool(ToolGenerateImage, true, map[string]string{"base_url": "http://img/v1", "model": "z2"}, nil)
-	_, cfg, _ := svc.toolConfig(&toolSpecs[0])
-	if cfg["api_key"] != "k" || cfg["model"] != "z2" {
-		t.Fatalf("config after save = %v", cfg)
-	}
-	if err := svc.SaveTool(ToolGenerateImage, true, map[string]string{"base_url": "img"}, nil); err == nil {
-		t.Fatal("a URL without a scheme was accepted")
-	}
 }
 
-func TestGenerateImageSavesAndShows(t *testing.T) {
-	svc, fake, id := newTestService(t)
-	_ = database.UpdateStation(svc.db, id, map[string]any{"directory": "/work"})
-	var asked map[string]any
-	img := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/images/generations" || r.Header.Get("Authorization") != "Bearer k" {
-			http.Error(w, "bad request", 400)
-			return
-		}
-		_ = json.NewDecoder(r.Body).Decode(&asked)
-		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"b64_json": base64.StdEncoding.EncodeToString(pngBytes)}}})
-	}))
-	t.Cleanup(img.Close)
-	_ = svc.SaveTool(ToolGenerateImage, true, map[string]string{"base_url": img.URL + "/v1", "model": "flux", "api_key": "k", "save_dir": "out"}, nil)
+func TestImageModelSettings(t *testing.T) {
+	svc, _, _ := newTestService(t)
+	ctx := context.Background()
+	if m, err := svc.ImageModel(ctx); err != nil || m != nil {
+		t.Fatalf("unset: %+v, %v", m, err)
+	}
+	// On but missing its endpoint: still nothing, and the app says why.
+	_ = svc.SaveTool(ToolImageModel, true, map[string]string{"model": "comfy"}, nil)
+	if m, _ := svc.ImageModel(ctx); m != nil {
+		t.Fatalf("half set up: %+v", m)
+	}
+	tools, _ := svc.Tools(ctx)
+	if tools[0].Name != ToolImageModel || tools[0].Offered || tools[0].NotReady == "" {
+		t.Fatalf("as the app sees it: %+v", tools[0])
+	}
 
-	res, err := runTool(t, svc, ToolGenerateImage, `{"prompt":"A red fox, in snow!"}`)
-	if err != nil {
-		t.Fatal(err)
+	_ = svc.SaveTool(ToolImageModel, true, map[string]string{"base_url": "http://nixllm:8195/v1", "model": "comfy"}, nil)
+	m, _ := svc.ImageModel(ctx)
+	want := ImageModel{ProviderID: "superbadger-images", Package: "@opencode/ai/providers/openai-compatible/images",
+		BaseURL: "http://nixllm:8195/v1", APIKey: apiKeyPlaceholder, ModelID: "comfy", Name: "comfy"}
+	if m == nil || *m != want {
+		t.Fatalf("model = %+v", m)
 	}
-	if asked["model"] != "flux" || asked["prompt"] != "A red fox, in snow!" || asked["size"] != "1024x1024" {
-		t.Fatalf("asked %v", asked)
+
+	// A secret is never sent back to the app, and saving without it keeps it.
+	_ = svc.SaveTool(ToolImageModel, true, map[string]string{"base_url": "http://nixllm:8195/v1", "model": "comfy", "api_key": "k"}, nil)
+	tools, _ = svc.Tools(ctx)
+	if tools[0].Config["api_key"] != "" || len(tools[0].SecretsSet) != 1 || tools[0].Config["provider_id"] != "superbadger-images" {
+		t.Fatalf("as the app sees it: %+v", tools[0])
 	}
-	files := fake.get(func(f *fakeOpencode) any { return f.files }).(map[string][]byte)
-	var saved string
-	for p := range files {
-		saved = p
+	_ = svc.SaveTool(ToolImageModel, true, map[string]string{"base_url": "http://nixllm:8195/v1", "model": "comfy2"}, nil)
+	if m, _ := svc.ImageModel(ctx); m.APIKey != "k" || m.ModelID != "comfy2" {
+		t.Fatalf("after save: %+v", m)
 	}
-	if len(files) != 1 || !strings.HasPrefix(saved, "/work/out/a-red-fox-in-snow-") || !strings.HasSuffix(saved, ".png") {
-		t.Fatalf("files = %v", files)
+	_ = svc.SaveTool(ToolImageModel, true, map[string]string{"base_url": "http://nixllm:8195/v1", "model": "comfy2"}, []string{"api_key"})
+	if m, _ := svc.ImageModel(ctx); m.APIKey != apiKeyPlaceholder {
+		t.Fatalf("after clearing the key: %+v", m)
 	}
-	imgs := res.Metadata[MetadataKey].(map[string]any)["images"].([]ToolImage)
-	if !strings.Contains(res.Content, saved) || len(imgs) != 1 || imgs[0].Path != saved || imgs[0].Mime != "image/png" {
-		t.Fatalf("result = %+v", res)
+	if err := svc.SaveTool(ToolImageModel, true, map[string]string{"base_url": "nixllm:8195"}, nil); err == nil {
+		t.Fatal("a URL without a scheme was accepted")
+	}
+	_ = svc.SaveTool(ToolImageModel, false, map[string]string{"base_url": "http://nixllm:8195/v1", "model": "comfy"}, nil)
+	if m, _ := svc.ImageModel(ctx); m != nil {
+		t.Fatalf("off: %+v", m)
 	}
 }
 

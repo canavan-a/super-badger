@@ -289,15 +289,6 @@ func listProviders(oc *opencode.Client) gin.HandlerFunc {
 			out = append(out, po)
 		}
 		imageGeneration := false
-		// opencode's image-generation models, with where they're served: the
-		// app offers them to fill in the generate_image tool's settings.
-		type imageModel struct {
-			ProviderID string `json:"provider_id"`
-			ModelID    string `json:"model_id"`
-			Name       string `json:"name"`
-			BaseURL    string `json:"baseURL"`
-		}
-		imageModels := []imageModel{}
 		for _, m := range models {
 			po := byID[m.ProviderID]
 			if po == nil || (!m.Enabled && m.Status != "active") {
@@ -306,7 +297,6 @@ func listProviders(oc *opencode.Client) gin.HandlerFunc {
 			if !chatModel(m) {
 				if m.Type == "image" || hasModality(m.Capabilities.Output, "image") {
 					imageGeneration = true
-					imageModels = append(imageModels, imageModel{ProviderID: m.ProviderID, ModelID: m.ID, Name: m.Name, BaseURL: po.BaseURL})
 				}
 				continue
 			}
@@ -328,7 +318,7 @@ func listProviders(oc *opencode.Client) gin.HandlerFunc {
 				kept = append(kept, p)
 			}
 		}
-		c.JSON(http.StatusOK, gin.H{"providers": kept, "default": gin.H{}, "imageGeneration": imageGeneration, "imageModels": imageModels})
+		c.JSON(http.StatusOK, gin.H{"providers": kept, "default": gin.H{}, "imageGeneration": imageGeneration})
 	}
 }
 

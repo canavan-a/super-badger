@@ -1,7 +1,8 @@
 package station
 
 // Agent tools super-badger offers opencode's models through its plugin
-// (opencode-plugin/index.ts). Everything about a tool lives here: its name,
+// (opencode-plugin/index.ts), and the image model behind opencode's own
+// image tool. Everything about a tool lives here: its name,
 // what the model is told about it, its input schema, the settings it takes
 // and how it runs. The plugin only relays: it registers whatever
 // GET /internal/tools lists and sends each call to
@@ -10,35 +11,38 @@ package station
 //
 // File access goes through opencode's own file API (as the opencode user,
 // in the station's directory), so super-badger needs no access to the
-// station's files. Images to show in the chat go in the result's
+// station's files.
+//
+// Image generation is opencode's own tool (generate_image, offered while an
+// image model exists), not one of these: its entry here (ToolImageModel)
+// holds the image model's settings, and the plugin registers that model in
+// opencode (GET /internal/image-model). Off, the model is gone and so is
+// opencode's tool.
+//
+// Images to show in the chat go in the result's
 // metadata.superbadger.images (see opencode/translate.go's toolImages), not
 // its content: the content goes back to the model, which may not take
 // images.
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"path"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
-	"time"
 
 	"main/database"
 	"main/opencode"
 )
 
 const (
-	ToolGenerateImage = "generate_image"
-	ToolShowImage     = "show_image"
-	ToolDecodeImage   = "decode_image"
+	ToolImageModel  = "image_generation"
+	ToolShowImage   = "show_image"
+	ToolDecodeImage = "decode_image"
 )
 
 // ToolField is one setting of a tool, as the app shows it.
@@ -85,8 +89,10 @@ type toolSpec struct {
 	Name  string
 	Title string
 	// About is shown in the app; Description is what the model is told
-	// (the "description" setting overrides it).
+	// (the "description" setting overrides it). OnText is the app's status
+	// line while it's offered.
 	About          string
+	OnText         string
 	Description    string
 	Input          map[string]any
 	Fields         []ToolField
@@ -94,7 +100,9 @@ type toolSpec struct {
 	// ready says why the tool can't be offered yet (missing settings, ...);
 	// nil when it can.
 	ready func(ctx context.Context, s *Service, cfg map[string]string) error
-	run   func(ctx context.Context, s *Service, st database.Station, in json.RawMessage, cfg map[string]string) (ToolResult, error)
+	// run: a tool the plugin relays. nil for ToolImageModel, which the
+	// plugin registers as a model instead.
+	run func(ctx context.Context, s *Service, st database.Station, in json.RawMessage, cfg map[string]string) (ToolResult, error)
 }
 
 var descriptionField = ToolField{
@@ -112,31 +120,24 @@ func prop(typ, desc string) map[string]any { return map[string]any{"type": typ, 
 
 var toolSpecs = []toolSpec{
 	{
-		Name:  ToolGenerateImage,
-		Title: "Generate images",
-		About: "Lets the model make an image (\"generate me an image of ...\") with an image model behind an " +
-			"OpenAI-compatible images API (e.g. the ComfyUI bridge). The image is saved in the station's directory and " +
-			"shown in the chat.",
-		Description: "Generate an image from a text prompt and show it to the user in the chat. Use it when the " +
-			"user asks for an image, picture, drawing or photo. Write a detailed prompt in English: subject, setting, " +
-			"style, lighting, composition. The result is saved as a file whose path you get back; you can't see the " +
-			"image yourself.",
-		Input: schema([]string{"prompt"}, map[string]any{
-			"prompt": prop("string", "What the image shows, in detail."),
-			"size":   prop("string", "WIDTHxHEIGHT, e.g. 1024x1024. Omit for the default."),
-			"name":   prop("string", "File name for the image, without extension. Omit for one made from the prompt."),
-		}),
+		Name:  ToolImageModel,
+		Title: "Image generation",
+		About: "The image model behind opencode's own image tool (\"generate me an image of ...\"): an " +
+			"OpenAI-compatible images API, e.g. the ComfyUI bridge. Its images show in the chat. Off, opencode has no " +
+			"image model and the model no image tool.",
+		OnText: "On: opencode's image tool uses this model",
 		Fields: []ToolField{
 			{Key: "base_url", Label: "Images API URL", Kind: "url", Required: true, Placeholder: "http://host:port/v1",
-				Hint: "Base of an OpenAI-compatible images API; super-badger POSTs to <URL>/images/generations."},
+				Hint: "Base of an OpenAI-compatible images API (opencode POSTs to <URL>/images/generations)."},
 			{Key: "model", Label: "Model", Kind: "text", Required: true, Hint: "The model name that API expects."},
-			{Key: "api_key", Label: "API key", Kind: "secret", Hint: "Sent as a bearer token. Leave empty if none."},
-			{Key: "size", Label: "Default size", Kind: "text", Default: "1024x1024"},
-			{Key: "save_dir", Label: "Save to", Kind: "text", Default: "generated-images",
-				Hint: "Directory for the images: relative to the station's directory, or absolute."},
-			{Key: "timeout_seconds", Label: "Timeout (seconds)", Kind: "number", Default: "600",
-				Hint: "How long one image may take, the model loading included."},
-			descriptionField,
+			{Key: "name", Label: "Display name", Kind: "text", Hint: "How opencode lists it. Empty uses the model."},
+			{Key: "api_key", Label: "API key", Kind: "secret",
+				Hint: "Sent as a bearer token. Empty sends a placeholder, since the SDK refuses a keyless provider."},
+			{Key: "provider_id", Label: "opencode provider ID", Kind: "text", Default: "superbadger-images",
+				Hint: "The provider opencode lists the model under."},
+			{Key: "package", Label: "opencode provider package", Kind: "text",
+				Default: "@opencode/ai/providers/openai-compatible/images",
+				Hint:    "opencode's provider for the API's protocol."},
 		},
 		ready: func(_ context.Context, _ *Service, cfg map[string]string) error {
 			if cfg["base_url"] == "" || cfg["model"] == "" {
@@ -144,11 +145,11 @@ var toolSpecs = []toolSpec{
 			}
 			return nil
 		},
-		run: runGenerateImage,
 	},
 	{
-		Name:  ToolShowImage,
-		Title: "Show images",
+		Name:   ToolShowImage,
+		Title:  "Show images",
+		OnText: "On: the model has show_image",
 		About: "Lets the model show an image file from the station's directory in the chat (\"show me that " +
 			"screenshot\").",
 		Description: "Show an image file to the user in the chat: a PNG, JPEG, WebP or GIF, by its path (relative " +
@@ -165,8 +166,9 @@ var toolSpecs = []toolSpec{
 		run:            runShowImage,
 	},
 	{
-		Name:  ToolDecodeImage,
-		Title: "Ask the image decode model",
+		Name:   ToolDecodeImage,
+		Title:  "Ask the image decode model",
+		OnText: "On: the model has decode_image",
 		About: "Lets the model ask the station's image decode model about an image: one the user attached, or a " +
 			"file. Offered only while there is an image decode model.",
 		Description: "Ask a vision model about an image you can't see yourself: one the user attached to their " +
@@ -214,6 +216,7 @@ type ToolInfo struct {
 	Title              string            `json:"title"`
 	About              string            `json:"about"`
 	DefaultDescription string            `json:"default_description"`
+	OnText             string            `json:"on_text"`
 	Enabled            bool              `json:"enabled"`
 	Fields             []ToolField       `json:"fields"`
 	Config             map[string]string `json:"config"`
@@ -270,7 +273,7 @@ func (s *Service) Tools(ctx context.Context) ([]ToolInfo, error) {
 		if err != nil {
 			return nil, err
 		}
-		info := ToolInfo{Name: spec.Name, Title: spec.Title, About: spec.About, DefaultDescription: spec.Description,
+		info := ToolInfo{Name: spec.Name, Title: spec.Title, About: spec.About, OnText: spec.OnText, DefaultDescription: spec.Description,
 			Enabled: on, Fields: spec.Fields, Config: map[string]string{}, SecretsSet: []string{}}
 		for _, f := range spec.Fields {
 			if f.Kind == "secret" {
@@ -340,7 +343,7 @@ func (s *Service) ToolDefs(ctx context.Context) ([]ToolDef, error) {
 		if err != nil {
 			return nil, err
 		}
-		if !on || (spec.ready != nil && spec.ready(ctx, s, cfg) != nil) {
+		if spec.run == nil || !on || (spec.ready != nil && spec.ready(ctx, s, cfg) != nil) {
 			continue
 		}
 		desc := spec.Description
@@ -355,7 +358,7 @@ func (s *Service) ToolDefs(ctx context.Context) ([]ToolDef, error) {
 // RunTool runs one call. Errors are for the model to read.
 func (s *Service) RunTool(ctx context.Context, name string, call ToolCall) (ToolResult, error) {
 	spec, ok := specFor(name)
-	if !ok {
+	if !ok || spec.run == nil {
 		return ToolResult{}, ErrUnknownTool
 	}
 	on, cfg, err := s.toolConfig(spec)
@@ -385,131 +388,6 @@ func cfgInt(cfg map[string]string, key string, fallback int) int {
 		return n
 	}
 	return fallback
-}
-
-// ---- generate_image ----
-
-var unsafeName = regexp.MustCompile(`[^a-z0-9]+`)
-
-// imageFileName makes a file name from name (or prompt), unique by time.
-func imageFileName(name, prompt string, now time.Time) string {
-	base := strings.ToLower(strings.TrimSpace(name))
-	if base == "" {
-		base = strings.ToLower(prompt)
-	}
-	base = strings.Trim(unsafeName.ReplaceAllString(base, "-"), "-")
-	if len(base) > 48 {
-		base = strings.TrimRight(base[:48], "-")
-	}
-	if base == "" {
-		base = "image"
-	}
-	return base + "-" + now.Format("20060102-150405")
-}
-
-func runGenerateImage(ctx context.Context, s *Service, st database.Station, raw json.RawMessage, cfg map[string]string) (ToolResult, error) {
-	var in struct {
-		Prompt string `json:"prompt"`
-		Size   string `json:"size"`
-		Name   string `json:"name"`
-	}
-	if err := json.Unmarshal(raw, &in); err != nil || strings.TrimSpace(in.Prompt) == "" {
-		return ToolResult{}, errors.New("prompt is required")
-	}
-	size := strings.TrimSpace(in.Size)
-	if size == "" {
-		size = cfg["size"]
-	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(cfgInt(cfg, "timeout_seconds", 600))*time.Second)
-	defer cancel()
-
-	body, _ := json.Marshal(map[string]any{
-		"model": cfg["model"], "prompt": in.Prompt, "size": size, "n": 1, "response_format": "b64_json",
-	})
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(cfg["base_url"], "/")+"/images/generations", bytes.NewReader(body))
-	if err != nil {
-		return ToolResult{}, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	if k := cfg["api_key"]; k != "" {
-		req.Header.Set("Authorization", "Bearer "+k)
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return ToolResult{}, fmt.Errorf("image API: %w", err)
-	}
-	defer resp.Body.Close()
-	rawResp, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	if err != nil {
-		return ToolResult{}, err
-	}
-	if resp.StatusCode >= 300 {
-		return ToolResult{}, fmt.Errorf("image API: status %d: %s", resp.StatusCode, strings.TrimSpace(string(rawResp[:min(len(rawResp), 300)])))
-	}
-	var out struct {
-		Data []struct {
-			B64 string `json:"b64_json"`
-			URL string `json:"url"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(rawResp, &out); err != nil || len(out.Data) == 0 {
-		return ToolResult{}, errors.New("image API: no image in its answer")
-	}
-	var img []byte
-	switch d := out.Data[0]; {
-	case d.B64 != "":
-		img, err = base64.StdEncoding.DecodeString(d.B64)
-	case d.URL != "":
-		img, err = fetchURL(ctx, d.URL)
-	default:
-		err = errors.New("no b64_json or url")
-	}
-	if err != nil {
-		return ToolResult{}, fmt.Errorf("image API: %w", err)
-	}
-	mime := http.DetectContentType(img)
-	if !opencode.IsImageMime(mime) {
-		return ToolResult{}, fmt.Errorf("image API: answer is %s, not an image", mime)
-	}
-
-	file := path.Join(filepath.ToSlash(cfg["save_dir"]), imageFileName(in.Name, in.Prompt, time.Now())+imageExt(mime))
-	saved, err := s.oc.WriteFile(ctx, st.Directory, file, img)
-	if err != nil {
-		return ToolResult{}, fmt.Errorf("saving the image: %w", err)
-	}
-	return ToolResult{
-		Content:  fmt.Sprintf("Generated the image and showed it to the user. Saved at %s (%s, %d KB).", saved, mime, len(img)/1024),
-		Metadata: showImages(ToolImage{Path: saved, Mime: mime, Name: filepath.Base(saved)}),
-	}, nil
-}
-
-func fetchURL(ctx context.Context, u string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("GET %s: status %d", u, resp.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-}
-
-func imageExt(mime string) string {
-	switch mime {
-	case "image/jpeg":
-		return ".jpg"
-	case "image/webp":
-		return ".webp"
-	case "image/gif":
-		return ".gif"
-	default:
-		return ".png"
-	}
 }
 
 // ---- show_image / decode_image ----
@@ -632,4 +510,38 @@ func (s *Service) attachment(ctx context.Context, sessionID string, n, history i
 		return opencode.PromptFile{Data: data, Mime: a.Mime, Name: name}, nil
 	}
 	return opencode.PromptFile{}, fmt.Errorf("no message with images in the last %d messages", history)
+}
+
+// ImageModel is the image model the plugin registers in opencode, in
+// opencode's provider terms.
+type ImageModel struct {
+	ProviderID string `json:"providerID"`
+	Package    string `json:"package"`
+	BaseURL    string `json:"baseURL"`
+	APIKey     string `json:"apiKey"`
+	ModelID    string `json:"modelID"`
+	Name       string `json:"name"`
+}
+
+// apiKeyPlaceholder: the images SDK refuses a provider without a key, and
+// the ComfyUI bridge takes none.
+const apiKeyPlaceholder = "unused"
+
+// ImageModel returns the image model to register, or nil when image
+// generation is off or not set up.
+func (s *Service) ImageModel(ctx context.Context) (*ImageModel, error) {
+	spec, _ := specFor(ToolImageModel)
+	on, cfg, err := s.toolConfig(spec)
+	if err != nil || !on || spec.ready(ctx, s, cfg) != nil {
+		return nil, err
+	}
+	m := &ImageModel{ProviderID: cfg["provider_id"], Package: cfg["package"], BaseURL: cfg["base_url"],
+		APIKey: cfg["api_key"], ModelID: cfg["model"], Name: cfg["name"]}
+	if m.APIKey == "" {
+		m.APIKey = apiKeyPlaceholder
+	}
+	if m.Name == "" {
+		m.Name = m.ModelID
+	}
+	return m, nil
 }

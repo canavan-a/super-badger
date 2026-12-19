@@ -3,7 +3,8 @@ package api
 // Agent tools (station/tools.go). The app reads and saves their settings
 // through GET /tools and PUT /tools/:name; the opencode plugin lists the ones
 // to offer (GET /internal/tools) and relays each call
-// (POST /internal/tools/:name).
+// (POST /internal/tools/:name). It also registers the image model behind
+// opencode's own image tool (GET /internal/image-model).
 
 import (
 	"encoding/json"
@@ -93,5 +94,18 @@ func internalRunTool(svc *station.Service) gin.HandlerFunc {
 			return
 		}
 		c.JSON(http.StatusOK, res)
+	}
+}
+
+// internalImageModel: {model: {providerID, package, baseURL, apiKey,
+// modelID, name}} or {model: null} when image generation is off.
+func internalImageModel(svc *station.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		m, err := svc.ImageModel(c.Request.Context())
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"model": m})
 	}
 }

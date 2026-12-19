@@ -83,9 +83,6 @@ export interface OpencodeProvidersResponse {
   // opencode has an image model, so every agent is offered its
   // image_generate tool (its images show up in the chat on their own).
   imageGeneration?: boolean;
-  // opencode's image-generation models and where they're served — offered
-  // to fill in the generate_image tool's endpoint.
-  imageModels?: {provider_id: string; model_id: string; name: string; baseURL?: string}[];
 }
 
 // Whether a station's model takes images as input — what gates the
@@ -428,8 +425,9 @@ export function deleteDecoder(id: number): Promise<void> {
   return request<void>(`/decoders/${id}`, {method: 'DELETE'});
 }
 
-// An agent tool super-badger offers opencode's models (generate_image,
-// show_image, decode_image, ...; see server/station/tools.go). The server
+// An agent tool super-badger offers opencode's models (show_image,
+// decode_image, ...), or the image model behind opencode's own image tool
+// (image_generation); see server/station/tools.go. The server
 // describes each one's settings (fields), so the app renders them without
 // knowing any tool.
 export interface ToolField {
@@ -447,6 +445,8 @@ export interface AgentTool {
   name: string;
   title: string;
   about: string;
+  // The status line while it's offered.
+  on_text: string;
   default_description: string;
   enabled: boolean;
   fields: ToolField[];
