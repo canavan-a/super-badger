@@ -131,7 +131,10 @@ func (s *Service) Update(id uint, updates map[string]any) (database.Station, err
 // Prompt sends text and waits for the reply, returning the turn's events
 // (the user message and everything after it). The no-streaming path; the
 // app and TUI use the station WebSocket instead.
-func (s *Service) Prompt(ctx context.Context, id uint, text string) ([]opencode.Event, error) {
+func (s *Service) Prompt(ctx context.Context, id uint, text string, files []opencode.PromptFile) ([]opencode.Event, error) {
+	if err := ValidateFiles(files); err != nil {
+		return nil, err
+	}
 	st, err := database.GetStation(s.db, id)
 	if err != nil {
 		return nil, err
@@ -141,7 +144,7 @@ func (s *Service) Prompt(ctx context.Context, id uint, text string) ([]opencode.
 			return nil, err
 		}
 	}
-	msgID, err := s.oc.Prompt(ctx, st.OpencodeSessionID, text, opencode.Steer)
+	msgID, err := s.oc.Prompt(ctx, st.OpencodeSessionID, text, files, opencode.Steer)
 	if err != nil {
 		return nil, err
 	}

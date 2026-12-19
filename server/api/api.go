@@ -85,6 +85,8 @@ func NewRouter(svc *station.Service, oc *opencode.Client, mv *mullvad.Client, br
 	r.GET("/commands", listCommands(db))
 	r.POST("/commands/invoke", invokeCommand(db))
 
+	r.GET("/media/:id", getMedia(oc))
+
 	r.GET("/providers", listProviders(oc))
 	r.GET("/models", listModels(oc))
 	r.GET("/limits", listLimits(oc, db))
@@ -310,13 +312,18 @@ func promptStation(svc *station.Service) gin.HandlerFunc {
 			return
 		}
 		var body struct {
-			Text string `json:"text" binding:"required"`
+			Text  string                `json:"text"`
+			Files []opencode.PromptFile `json:"files"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 			return
 		}
-		events, err := svc.Prompt(c.Request.Context(), id, body.Text)
+		if body.Text == "" && len(body.Files) == 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "text or files required"})
+			return
+		}
+		events, err := svc.Prompt(c.Request.Context(), id, body.Text, body.Files)
 		if err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return

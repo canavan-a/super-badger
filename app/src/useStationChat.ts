@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppState} from 'react-native';
 
-import {getStationHistory, getStationRunStatus, getStationUsage} from './api';
+import {getStationHistory, getStationRunStatus, getStationUsage, PromptImage} from './api';
 import {answerQuestion, applyEvent, ChatState, emptyChatState, prependHistory, rebuildFromHistory} from './chat';
 import {settingsStore} from './settings';
 
@@ -13,6 +13,11 @@ function wsURL(stationId: number): string {
   // server has auth enabled (see server/api/auth.go's RequireAuth) the token
   // has to travel as a query param instead.
   return authToken ? `${base}?token=${encodeURIComponent(authToken)}` : base;
+}
+
+// The socket's prompt message (see server/api/ws.go's wsClientMessage).
+function promptFrame(text: string, files?: PromptImage[]) {
+  return files?.length ? {type: 'prompt', text, files} : {type: 'prompt', text};
 }
 
 export type ConnectionStatus = 'connecting' | 'open' | 'closed';
@@ -56,6 +61,10 @@ const SOCKET_SILENCE_MS = 50_000;
 export interface QueuedMessage {
   id: string;
   text: string;
+  // How many images ride along (see api.PromptImage). The images
+  // themselves are only held for local (not yet handed over) messages.
+  images?: number;
+  files?: PromptImage[];
   local?: boolean;
   // Already sent: opencode holds it for the agent's next step (between
   // tool calls), which during a long thinking stretch can take a while.
@@ -252,7 +261,7 @@ export function useStationChat(stationId: number) {
         // Hand over anything typed while offline; the server's queue
         // snapshot that follows shows them as properly queued.
         for (const m of unsentRef.current) {
-          ws.send(JSON.stringify({type: 'prompt', text: m.text}));
+          ws.send(JSON.stringify(promptFrame(m.text, m.files)));
         }
         if (unsentRef.current.length > 0) setUnsentBoth([]);
       };
@@ -302,7 +311,12 @@ export function useStationChat(stationId: number) {
         }
         if (msg.type === 'inbox') {
           setInbox(
-            (msg.items ?? []).map((m: {id: string; text: string}) => ({id: `inbox-${m.id}`, text: m.text, sent: true})),
+            (msg.items ?? []).map((m: {id: string; text: string; images?: number}) => ({
+              id: `inbox-${m.id}`,
+              text: m.text,
+              images: m.images,
+              sent: true,
+            })),
           );
           return;
         }
@@ -310,7 +324,11 @@ export function useStationChat(stationId: number) {
           // Applied right away rather than batched: it's a whole snapshot,
           // and rare (one per queue change).
           setServerQueue(
-            (msg.items ?? []).map((m: {id: number; text: string}) => ({id: String(m.id), text: m.text})),
+            (msg.items ?? []).map((m: {id: number; text: string; images?: number}) => ({
+              id: String(m.id),
+              text: m.text,
+              images: m.images,
+            })),
           );
           return;
         }
@@ -373,15 +391,15 @@ export function useStationChat(stationId: number) {
   // Hands the message to the server's queue, which sends it straight away,
   // even while a reply is running. While the socket is down it's held locally (shown as
   // queued) and handed over on reconnect.
-  const send = useCallback((text: string) => {
+  const send = useCallback((text: string, files?: PromptImage[]) => {
     setState(prev => (prev.error ? {...prev, error: null} : prev));
     const ws = wsRef.current;
     if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({type: 'prompt', text}));
+      ws.send(JSON.stringify(promptFrame(text, files)));
       return;
     }
     const id = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    setUnsentBoth([...unsentRef.current, {id, text, local: true}]);
+    setUnsentBoth([...unsentRef.current, {id, text, local: true, files, images: files?.length}]);
   }, []);
 
   // Drops one queued message — for every app on this station, since the

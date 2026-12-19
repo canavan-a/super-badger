@@ -1,8 +1,9 @@
-import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {
   ActivityIndicator,
   Clipboard,
   FlatList,
+  Image,
   Linking,
   Modal,
   Platform,
@@ -23,14 +24,18 @@ import {
   formatDataPointValue,
   getStation,
   getStationDataPoints,
+  listProviders,
+  modelAcceptsImages,
   resetStation,
   Station,
   StationDataPoint,
 } from '../api';
 import {allTurns, ChatState, Part, PendingPermission, PendingQuestion, Turn, turnText} from '../chat';
+import {ChatImage} from '../components/ChatImage';
 import {SailingSpinner} from '../components/SailingSpinner';
 import {Icon} from '../components/Icon';
 import {PixelField} from '../components/PixelField';
+import {Attachment, MAX_ATTACHMENTS, pickImages} from '../imageAttach';
 import {CodeBlockSegment, parseMarkdown, TableSegment, tableColumnWidths} from '../markdown';
 import {platformConfirm} from '../platformConfirm';
 import {Route} from '../routes';
@@ -38,6 +43,18 @@ import {Theme, useTheme} from '../theme';
 import {QueuedMessage, useStationChat} from '../useStationChat';
 
 type Styles = ReturnType<typeof makeStyles>;
+
+// The composer grows with its wrapped text up to COMPOSER_MAX_LINES, then
+// scrolls inside. Heights include the 1px border and vertical padding.
+const COMPOSER_LINE_HEIGHT = 20;
+const COMPOSER_PAD_V = 8;
+const COMPOSER_MAX_LINES = 6;
+const COMPOSER_MIN_HEIGHT = COMPOSER_LINE_HEIGHT + 2 * COMPOSER_PAD_V + 2;
+const COMPOSER_MAX_HEIGHT = COMPOSER_MAX_LINES * COMPOSER_LINE_HEIGHT + 2 * COMPOSER_PAD_V + 2;
+
+function clampComposerHeight(h: number): number {
+  return Math.max(COMPOSER_MIN_HEIGHT, Math.min(COMPOSER_MAX_HEIGHT, Math.ceil(h)));
+}
 
 export function StationDetailScreen({
   stationId,
@@ -56,6 +73,28 @@ export function StationDetailScreen({
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const composerRef = useRef<TextInput>(null);
+  const [inputHeight, setInputHeight] = useState(COMPOSER_MIN_HEIGHT);
+  // Images picked for the next message — only offered when the station's
+  // model takes image input (its /providers modalities).
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [acceptsImages, setAcceptsImages] = useState(false);
+  const [picking, setPicking] = useState(false);
+
+  // Native reports the text's height (padding included on Android) through
+  // onContentSizeChange. react-native-web's version reads the textarea's
+  // scrollHeight, which never drops below the box's current height — so on
+  // the web the textarea is measured here instead, collapsed first so a
+  // deleted line gives its height back.
+  useLayoutEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const el = composerRef.current as unknown as HTMLTextAreaElement | null;
+    if (!el?.style) return;
+    const prev = el.style.height;
+    el.style.height = '0px';
+    const h = el.scrollHeight + 2;
+    el.style.height = prev;
+    setInputHeight(clampComposerHeight(h));
+  }, [draft]);
 
   const {
     state: chat,
@@ -162,19 +201,67 @@ export function StationDetailScreen({
       .finally(() => setLoading(false));
   }, [stationId]);
 
+  // Whether this station's model takes images decides if the composer
+  // offers the image picker at all. Any failure means no picker.
+  const providerId = station?.provider_id;
+  const modelId = station?.model_id;
+  useEffect(() => {
+    if (!providerId || !modelId) return;
+    let cancelled = false;
+    listProviders()
+      .then(resp => {
+        if (!cancelled) setAcceptsImages(modelAcceptsImages(resp, providerId, modelId));
+      })
+      .catch(() => {
+        if (!cancelled) setAcceptsImages(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [providerId, modelId]);
+
+  // A model that doesn't take images can't be sent the ones still picked.
+  useEffect(() => {
+    if (!acceptsImages) setAttachments([]);
+  }, [acceptsImages]);
+
+  const addImages = async () => {
+    if (picking) return;
+    setPicking(true);
+    try {
+      const picked = await pickImages(MAX_ATTACHMENTS - attachments.length);
+      if (picked.length > 0) setAttachments(prev => [...prev, ...picked].slice(0, MAX_ATTACHMENTS));
+    } catch (err) {
+      setError(`Couldn't pick an image: ${String(err)}`);
+    } finally {
+      setPicking(false);
+    }
+  };
+
   useEffect(() => {
     refresh();
   }, [refresh]);
 
   const send = () => {
     const text = draft.trim();
-    if (!text) return;
+    const files = acceptsImages ? attachments : [];
+    if (!text && files.length === 0) return;
     setDraft('');
+    setAttachments([]);
     // No local optimistic echo: the WS reliably echoes the user's own
     // message back (as a "user"-role turn) within tens of milliseconds, and
     // rendering directly from chat state (see allTurns) is what makes
     // restored history "just work" without a separate code path.
-    sendWs(text);
+    sendWs(text, files.length > 0 ? files.map(({data, mime, name}) => ({data, mime, name})) : undefined);
+  };
+
+  // Web only (see the composer's onKeyPress).
+  const onWebKeyPress = (e: any) => {
+    const k = e.nativeEvent ?? e;
+    if ((e.key ?? k.key) === 'Enter' && !k.shiftKey && !k.isComposing) {
+      e.preventDefault?.();
+      send();
+    }
   };
 
   const doReset = async () => {
@@ -357,57 +444,99 @@ export function StationDetailScreen({
       )}
 
       <View style={styles.composer}>
-        <TextInput
-          ref={composerRef}
-          style={styles.composerInput}
-          value={draft}
-          onChangeText={setDraft}
-          placeholder="Prompt this station's session..."
-          placeholderTextColor={theme.textMuted}
-          onSubmitEditing={send}
-          // A single-line TextInput defaults blurOnSubmit to true, so
-          // without this, hitting send auto-dismisses the keyboard at the
-          // exact instant the WS message goes out and the reply starts
-          // streaming in — the resulting keyboard-close resize collided with
-          // the new content landing and was a big part of the send-time
-          // jank. Keeping the keyboard open (as most chat apps do) removes
-          // that resize entirely.
-          blurOnSubmit={false}
-        />
-        {
-          // Always mounted (visibility/hit-testing toggled by chat.busy)
-          // rather than conditionally rendered — mounting/unmounting this
-          // button reflows the row (composerInput's flex width changes, plus
-          // a fresh layout pass) at the same moment chat.busy flips on
-          // send, compounding the same jank the keyboard fix above
-          // addresses. Keeping it always present keeps that layout stable.
-        }
-        <Pressable
-          style={[styles.stopButton, !chat.busy && styles.stopButtonHidden]}
-          onPress={doAbort}
-          disabled={aborting || !chat.busy}
-          pointerEvents={chat.busy ? 'auto' : 'none'}>
-          {aborting ? (
-            <ActivityIndicator color={theme.primaryText} />
-          ) : (
-            <Icon name="stop" size={16} color={theme.primaryText} />
+        {attachments.length > 0 && (
+          <ScrollView horizontal style={styles.attachRow} contentContainerStyle={styles.attachRowContent}>
+            {attachments.map(a => (
+              <View key={a.key} style={styles.attachThumb}>
+                <Image source={{uri: a.uri}} style={styles.attachThumbImage} resizeMode="cover" />
+                <Pressable
+                  style={styles.attachRemove}
+                  onPress={() => setAttachments(prev => prev.filter(x => x.key !== a.key))}
+                  accessibilityLabel="Remove image"
+                  hitSlop={8}>
+                  <Icon name="close" size={12} color="#fff" />
+                </Pressable>
+              </View>
+            ))}
+          </ScrollView>
+        )}
+        <View style={styles.composerRow}>
+          {acceptsImages && (
+            <Pressable
+              style={[styles.attachButton, attachments.length >= MAX_ATTACHMENTS && styles.attachButtonDisabled]}
+              onPress={addImages}
+              disabled={picking || attachments.length >= MAX_ATTACHMENTS}
+              accessibilityLabel="Attach images">
+              {picking ? <ActivityIndicator color={theme.text} /> : <Icon name="image" size={18} color={theme.text} />}
+            </Pressable>
           )}
-        </Pressable>
-        {
-          // Sending while busy no longer blocks — it queues (see
-          // the server's queue — see useStationChat) instead of racing the in-flight
-          // reply, matching how opencode's own CLI lets you type ahead.
-          // No spinner here while the agent works (e.g. a long bash tool
-          // call): it read as "your message is stuck sending". The Stop
-          // button beside this and the reply's own progress show that.
-        }
-        <Pressable style={styles.sendButton} onPress={send}>
-          {chat.busy && queue.length > 0 ? (
-            <Text style={styles.sendButtonText}>Queue</Text>
-          ) : (
-            <Icon name="send" size={18} color={theme.primaryText} />
-          )}
-        </Pressable>
+          <TextInput
+            ref={composerRef}
+            style={[styles.composerInput, {height: inputHeight}]}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder="Prompt this station's session..."
+            placeholderTextColor={theme.textMuted}
+            // Grows with the wrapped text up to COMPOSER_MAX_LINES, then
+            // scrolls inside (the web measures itself: see the layout effect
+            // on draft).
+            multiline
+            onContentSizeChange={
+              Platform.OS === 'web'
+                ? undefined
+                : e => setInputHeight(clampComposerHeight(e.nativeEvent.contentSize.height + 2))
+            }
+            // Enter still sends, as it did single-line. Native: submit
+            // without blurring (submitBehavior isn't in RN 0.75's typings).
+            // Web: a multiline textarea only submits when it also blurs, so
+            // Enter is caught here instead; Shift+Enter keeps its newline.
+            {...({submitBehavior: 'submit'} as object)}
+            onKeyPress={Platform.OS === 'web' ? onWebKeyPress : undefined}
+            onSubmitEditing={send}
+            // A single-line TextInput defaults blurOnSubmit to true, so
+            // without this, hitting send auto-dismisses the keyboard at the
+            // exact instant the WS message goes out and the reply starts
+            // streaming in — the resulting keyboard-close resize collided with
+            // the new content landing and was a big part of the send-time
+            // jank. Keeping the keyboard open (as most chat apps do) removes
+            // that resize entirely.
+            blurOnSubmit={false}
+          />
+          {
+            // Always mounted (visibility/hit-testing toggled by chat.busy)
+            // rather than conditionally rendered — mounting/unmounting this
+            // button reflows the row (composerInput's flex width changes, plus
+            // a fresh layout pass) at the same moment chat.busy flips on
+            // send, compounding the same jank the keyboard fix above
+            // addresses. Keeping it always present keeps that layout stable.
+          }
+          <Pressable
+            style={[styles.stopButton, !chat.busy && styles.stopButtonHidden]}
+            onPress={doAbort}
+            disabled={aborting || !chat.busy}
+            pointerEvents={chat.busy ? 'auto' : 'none'}>
+            {aborting ? (
+              <ActivityIndicator color={theme.primaryText} />
+            ) : (
+              <Icon name="stop" size={16} color={theme.primaryText} />
+            )}
+          </Pressable>
+          {
+            // Sending while busy no longer blocks — it queues (see
+            // the server's queue — see useStationChat) instead of racing the in-flight
+            // reply, matching how opencode's own CLI lets you type ahead.
+            // No spinner here while the agent works (e.g. a long bash tool
+            // call): it read as "your message is stuck sending". The Stop
+            // button beside this and the reply's own progress show that.
+          }
+          <Pressable style={styles.sendButton} onPress={send}>
+            {chat.busy && queue.length > 0 ? (
+              <Text style={styles.sendButtonText}>Queue</Text>
+            ) : (
+              <Icon name="send" size={18} color={theme.primaryText} />
+            )}
+          </Pressable>
+        </View>
       </View>
 
       <Modal visible={menuOpen} transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
@@ -747,7 +876,12 @@ function ChatList({
                     </Text>
                   </View>
                   <View style={[styles.bubble, styles.bubbleYou, styles.bubbleQueued]}>
-                    <Text style={styles.youText}>{m.text}</Text>
+                    {m.text ? <Text style={styles.youText}>{m.text}</Text> : null}
+                    {m.images ? (
+                      <Text style={styles.youText}>
+                        🖼 {m.images} image{m.images > 1 ? 's' : ''}
+                      </Text>
+                    ) : null}
                   </View>
                 </Pressable>
               ))}
@@ -988,11 +1122,21 @@ const TurnView = React.memo(function TurnView({
     // with a text part each — one bubble per part, as they were typed. A
     // synthetic user turn (e.g. context carried over from the previous
     // session) has a notice part instead, shown as a chip. Empty parts
-    // render nothing, so an empty turn takes no space.
+    // render nothing, so an empty turn takes no space. Images: the user's
+    // attachments on their side, or — on a synthetic turn, like opencode's
+    // "Image generation" notice — one it made, on the agent's side.
+    const synthetic = turn.partOrder.some(id => turn.parts[id]?.kind === 'notice');
     return (
       <>
         {turn.partOrder.map(id => {
           const part = turn.parts[id];
+          if (part.kind === 'image') {
+            return (
+              <View key={id} style={[styles.bubble, synthetic ? styles.bubbleAssistant : styles.bubbleYou]}>
+                <ChatImage url={part.url} name={part.name} theme={theme} />
+              </View>
+            );
+          }
           if (part.kind === 'notice' && part.text) {
             return (
               <View key={id} style={[styles.bubble, styles.bubbleAssistant]}>
@@ -1070,6 +1214,8 @@ const PartView = React.memo(function PartView({
       return <Text style={styles.chip}>↳ {part.label}</Text>;
     case 'notice':
       return <Text style={styles.notice}>{part.text}</Text>;
+    case 'image':
+      return <ChatImage url={part.url} name={part.name} theme={theme} />;
     case 'step-finish':
       return null;
     default:
@@ -1947,12 +2093,18 @@ function makeStyles(theme: Theme) {
       marginTop: 6,
     },
     composer: {
-      flexDirection: 'row',
       padding: 12,
       gap: 8,
       borderTopWidth: 1,
       borderTopColor: theme.border,
       backgroundColor: theme.bg,
+    },
+    // The buttons stay at the bottom, at single-line height, as the input
+    // grows.
+    composerRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-end',
+      gap: 8,
     },
     composerInput: {
       flex: 1,
@@ -1960,11 +2112,58 @@ function makeStyles(theme: Theme) {
       borderColor: theme.border,
       borderRadius: 6,
       paddingHorizontal: 10,
-      paddingVertical: 8,
+      paddingVertical: COMPOSER_PAD_V,
+      fontSize: 14,
+      lineHeight: COMPOSER_LINE_HEIGHT,
+      textAlignVertical: 'top',
       color: theme.text,
       backgroundColor: theme.surface,
     },
+    attachButton: {
+      height: COMPOSER_MIN_HEIGHT,
+      borderWidth: 1,
+      borderColor: theme.border,
+      borderRadius: 6,
+      paddingHorizontal: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: theme.surface,
+    },
+    attachButtonDisabled: {
+      opacity: 0.4,
+    },
+    attachRow: {
+      flexGrow: 0,
+    },
+    attachRowContent: {
+      gap: 8,
+    },
+    attachThumb: {
+      width: 56,
+      height: 56,
+      borderRadius: 6,
+      borderWidth: 1,
+      borderColor: theme.border,
+      overflow: 'hidden',
+      backgroundColor: theme.surfaceAlt,
+    },
+    attachThumbImage: {
+      width: '100%',
+      height: '100%',
+    },
+    attachRemove: {
+      position: 'absolute',
+      top: 2,
+      right: 2,
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      backgroundColor: 'rgba(0,0,0,0.6)',
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
     sendButton: {
+      height: COMPOSER_MIN_HEIGHT,
       backgroundColor: theme.primary,
       borderRadius: 6,
       paddingHorizontal: 16,
@@ -1975,6 +2174,7 @@ function makeStyles(theme: Theme) {
       fontWeight: '600',
     },
     stopButton: {
+      height: COMPOSER_MIN_HEIGHT,
       backgroundColor: theme.danger,
       borderRadius: 6,
       paddingHorizontal: 16,

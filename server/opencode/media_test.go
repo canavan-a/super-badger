@@ -1,0 +1,99 @@
+package opencode
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+func imageParts(evs []Event) []Event {
+	var out []Event
+	for _, e := range evs {
+		if e.Type == "part" && e.Kind == "image" {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func TestFromMessagesImages(t *testing.T) {
+	hash := strings.Repeat("ab", 32)
+	raw := `[
+	 {"id":"u1","type":"user","text":"what is this?","time":{"created":1},
+	  "files":[{"data":"iVBORw0KGgo=","mime":"image/png","name":"cat.png","source":{"type":"inline"}},
+	           {"data":"JVBERi0=","mime":"application/pdf","name":"doc.pdf","source":{"type":"inline"}}]},
+	 {"id":"a1","type":"assistant","finish":"stop","time":{"created":2,"completed":3},
+	  "content":[{"type":"tool","id":"call_1","name":"look","state":{"status":"completed","input":{},
+	    "content":[{"type":"text","text":"here"},{"type":"file","uri":"media:` + hash + `","mime":"image/webp"}]}}]},
+	 {"id":"s1","type":"synthetic","description":"Image generation","time":{"created":4},
+	  "metadata":{"source":"generate_image","jobID":"j1","state":"completed","path":"/var/lib/opencode/out/img 1.png"},
+	  "text":"<job id=\"j1\" state=\"completed\">Image request finished. Saved image: /var/lib/opencode/out/img 1.png (wrx-comfy/comfy).</job>"},
+	 {"id":"s2","type":"synthetic","description":"Image generation","time":{"created":5},
+	  "metadata":{"source":"generate_image","jobID":"j2","state":"error","path":"/x.png"},"text":"failed"}
+	]`
+	var msgs []Message
+	if err := json.Unmarshal([]byte(raw), &msgs); err != nil {
+		t.Fatal(err)
+	}
+	evs := FromMessages("s", msgs)
+	imgs := imageParts(evs)
+	if len(imgs) != 3 {
+		t.Fatalf("image parts = %+v", imgs)
+	}
+	want := []struct{ msg, part, mime string }{
+		{"u1", "u1/file/0", "image/png"},
+		{"a1", "call_1/file/1", "image/webp"},
+		{"s1", "s1/image", "image/png"},
+	}
+	for i, w := range want {
+		e := imgs[i]
+		if e.MessageID != w.msg || e.PartID != w.part || e.Mime != w.mime || !strings.HasPrefix(e.URL, "/media/") {
+			t.Fatalf("image %d = %+v, want %+v", i, e, w)
+		}
+	}
+	src, ok := LookupMedia(strings.TrimPrefix(imgs[0].URL, "/media/"))
+	if !ok || src.Data != "iVBORw0KGgo=" {
+		t.Fatalf("u1 image source = %+v", src)
+	}
+	if src, _ := LookupMedia(strings.TrimPrefix(imgs[1].URL, "/media/")); src.Hash != hash {
+		t.Fatalf("tool image source = %+v", src)
+	}
+	if src, _ := LookupMedia(strings.TrimPrefix(imgs[2].URL, "/media/")); src.Path != "/var/lib/opencode/out/img 1.png" {
+		t.Fatalf("generated image source = %+v", src)
+	}
+	// The pdf is listed, not shown; the failed job says so.
+	var notices []string
+	for _, e := range evs {
+		if e.Kind == "notice" {
+			notices = append(notices, e.Text)
+		}
+	}
+	if got := strings.Join(notices, "|"); got != "Attached doc.pdf|Image generation|Image generation error" {
+		t.Fatalf("notices = %q", got)
+	}
+	// Same source, same id: a reloaded history keeps working URLs.
+	again := imageParts(FromMessages("s", msgs))
+	if again[0].URL != imgs[0].URL || again[2].URL != imgs[2].URL {
+		t.Fatal("media ids not stable")
+	}
+}
+
+func TestLiveInboxImages(t *testing.T) {
+	tr := NewTranslator()
+	env := func(typ, data string) Envelope {
+		return Envelope{Type: typ, Created: 1, Data: json.RawMessage(data)}
+	}
+	evs := tr.Translate(env("session.inbox.enqueued", `{"sessionID":"s","inboxID":"m1","item":{"type":"user","payload":{"text":"look","files":[{"data":"iVBORw0KGgo=","mime":"image/png"}]}}}`))
+	if len(evs) != 1 || evs[0].Type != "inbox" || len(evs[0].Items) != 1 || evs[0].Items[0].Images != 1 {
+		t.Fatalf("inbox = %+v", evs)
+	}
+	evs = tr.Translate(env("session.inbox.delivered", `{"sessionID":"s","inboxID":"m1"}`))
+	if imgs := imageParts(evs); len(imgs) != 1 || imgs[0].PartID != "m1/file/0" {
+		t.Fatalf("delivered = %+v", evs)
+	}
+	tr.Translate(env("session.tool.input.started", `{"sessionID":"s","assistantMessageID":"a1","id":"c1","name":"gen"}`))
+	evs = tr.Translate(env("session.tool.success", `{"sessionID":"s","assistantMessageID":"a1","id":"c1","content":[{"type":"file","uri":"data:image/jpeg;base64,/9j/","mime":"image/jpeg"}]}`))
+	if len(evs) != 2 || evs[0].Kind != "tool" || evs[1].Kind != "image" || evs[1].SessionID != "s" || evs[1].MessageID != "a1" {
+		t.Fatalf("tool success = %+v", evs)
+	}
+}

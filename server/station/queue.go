@@ -2,8 +2,11 @@ package station
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -99,10 +102,53 @@ func (s *Service) Queue(id uint) (QueueMsg, error) {
 	return QueueMsg{Type: "queue", Items: items}, err
 }
 
+// Limits on a prompt's attached files: opencode takes up to 20 MB a file.
+const (
+	maxPromptFiles    = 8
+	maxPromptFileSize = 20 << 20 // decoded bytes
+)
+
+// ValidateFiles checks files attached to a prompt: images only, each within
+// opencode's size limit.
+func ValidateFiles(files []opencode.PromptFile) error {
+	if len(files) > maxPromptFiles {
+		return fmt.Errorf("at most %d images per message", maxPromptFiles)
+	}
+	for _, f := range files {
+		if !opencode.IsImageMime(f.Mime) {
+			return fmt.Errorf("unsupported attachment type %q (images only)", f.Mime)
+		}
+		if f.Data == "" || strings.ContainsAny(f.Data, ",:") {
+			return errors.New("attachment data must be plain base64")
+		}
+		if len(f.Data)/4*3 > maxPromptFileSize {
+			return fmt.Errorf("image %q is over 20 MB", f.Name)
+		}
+	}
+	return nil
+}
+
 // Enqueue adds text to station id's queue and sends it right away, whether
 // or not a reply is running.
 func (s *Service) Enqueue(id uint, text string) error {
-	if _, err := database.EnqueueMessage(s.db, id, text); err != nil {
+	return s.EnqueueFiles(id, text, nil)
+}
+
+// EnqueueFiles is Enqueue with images attached (for a model that takes
+// image input).
+func (s *Service) EnqueueFiles(id uint, text string, files []opencode.PromptFile) error {
+	if err := ValidateFiles(files); err != nil {
+		return err
+	}
+	filesJSON := ""
+	if len(files) > 0 {
+		b, err := json.Marshal(files)
+		if err != nil {
+			return err
+		}
+		filesJSON = string(b)
+	}
+	if _, err := database.EnqueueMessageFiles(s.db, id, text, filesJSON, len(files)); err != nil {
 		return err
 	}
 	s.publishQueue(id)
@@ -159,7 +205,13 @@ func (s *Service) drain(ctx context.Context, id uint) {
 	// One opencode prompt per queued message, in order, each steered into
 	// a running turn at its next step boundary.
 	for i, m := range msgs {
-		if err := s.promptWithRecovery(ctx, &st, m.Text); err != nil {
+		var files []opencode.PromptFile
+		if m.Files != "" {
+			if err := json.Unmarshal([]byte(m.Files), &files); err != nil {
+				log.Printf("[station %d] queue: message %d: bad files: %v", id, m.ID, err)
+			}
+		}
+		if err := s.promptWithRecovery(ctx, &st, m.Text, files); err != nil {
 			log.Printf("[station %d] queue: send: %v", id, err)
 			if rerr := database.RestoreQueue(s.db, msgs[i:]); rerr != nil {
 				log.Printf("[station %d] queue: restore: %v", id, rerr)
@@ -175,14 +227,14 @@ func (s *Service) drain(ctx context.Context, id uint) {
 // has none (the opencode 2 cutover cleared them all). If opencode no longer
 // has the session (its storage was reset), it replaces it with a fresh one
 // and retries once, telling subscribers what's happening.
-func (s *Service) promptWithRecovery(ctx context.Context, st *database.Station, text string) error {
+func (s *Service) promptWithRecovery(ctx context.Context, st *database.Station, text string, files []opencode.PromptFile) error {
 	if st.OpencodeSessionID == "" {
 		if err := s.activate(ctx, st); err != nil {
 			return fmt.Errorf("couldn't start a session: %w", err)
 		}
 		s.publish(st.ID, SessionChanged{SessionID: st.OpencodeSessionID})
 	}
-	_, err := s.oc.Prompt(ctx, st.OpencodeSessionID, text, opencode.Steer)
+	_, err := s.oc.Prompt(ctx, st.OpencodeSessionID, text, files, opencode.Steer)
 	if err == nil || !opencode.IsSessionNotFound(err) {
 		return err
 	}
@@ -194,7 +246,7 @@ func (s *Service) promptWithRecovery(ctx context.Context, st *database.Station, 
 	// Tells clients to discard the transcript they're showing — it belongs
 	// to the now-dead session, not this new one.
 	s.publish(st.ID, map[string]any{"type": "session_reset"})
-	_, err = s.oc.Prompt(ctx, st.OpencodeSessionID, text, opencode.Steer)
+	_, err = s.oc.Prompt(ctx, st.OpencodeSessionID, text, files, opencode.Steer)
 	return err
 }
 

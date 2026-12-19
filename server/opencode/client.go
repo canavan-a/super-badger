@@ -121,10 +121,30 @@ const (
 	Queue Delivery = "queue"
 )
 
+// PromptFile is one file attached to a prompt, inline: Data is base64.
+// opencode keeps it on the stored user message (see Message.Files).
+type PromptFile struct {
+	Data string `json:"data"`
+	Mime string `json:"mime"`
+	Name string `json:"name,omitempty"`
+}
+
 // Prompt adds a user message to the session and returns at once with its
-// message ID; the reply streams in on the event stream.
-func (c *Client) Prompt(ctx context.Context, sessionID, text string, delivery Delivery) (string, error) {
+// message ID; the reply streams in on the event stream. files are attached
+// inline (images, for a model that takes image input).
+func (c *Client) Prompt(ctx context.Context, sessionID, text string, files []PromptFile, delivery Delivery) (string, error) {
 	body := map[string]any{"text": text, "delivery": string(delivery)}
+	if len(files) > 0 {
+		atts := make([]map[string]any, 0, len(files))
+		for _, f := range files {
+			a := map[string]any{"uri": "data:" + f.Mime + ";base64," + f.Data}
+			if f.Name != "" {
+				a["name"] = f.Name
+			}
+			atts = append(atts, a)
+		}
+		body["files"] = atts
+	}
 	var out struct {
 		ID string `json:"id"`
 	}
@@ -192,18 +212,34 @@ type Message struct {
 		Created   int64 `json:"created"`
 		Completed int64 `json:"completed"`
 	} `json:"time"`
-	Text        string          `json:"text"`        // user, synthetic
-	Description string          `json:"description"` // synthetic
-	Content     json.RawMessage `json:"content"`     // assistant
-	Finish      string          `json:"finish"`      // assistant
-	Tokens      *StepTokens     `json:"tokens"`      // assistant, compaction
-	Cost        float64         `json:"cost"`
-	Status      string          `json:"status"`  // compaction: running|completed|failed
-	Reason      string          `json:"reason"`  // compaction: auto|manual
-	Summary     string          `json:"summary"` // compaction (completed)
-	Outcome     string          `json:"outcome"` // idle
-	Error       *StructuredErr  `json:"error"`
-	Model       *ModelRef       `json:"model"`
+	Text        string           `json:"text"`        // user, synthetic
+	Files       []FileAttachment `json:"files"`       // user
+	Description string           `json:"description"` // synthetic
+	Metadata    json.RawMessage  `json:"metadata"`    // user, synthetic
+	Content     json.RawMessage  `json:"content"`     // assistant
+	Finish      string           `json:"finish"`      // assistant
+	Tokens      *StepTokens      `json:"tokens"`      // assistant, compaction
+	Cost        float64          `json:"cost"`
+	Status      string           `json:"status"`  // compaction: running|completed|failed
+	Reason      string           `json:"reason"`  // compaction: auto|manual
+	Summary     string           `json:"summary"` // compaction (completed)
+	Outcome     string           `json:"outcome"` // idle
+	Error       *StructuredErr   `json:"error"`
+	Model       *ModelRef        `json:"model"`
+}
+
+// FileAttachment is a file on a stored user message (or an inbox item):
+// inline base64 Data, or a URI (data:, file:, media:) when opencode stored
+// it by reference.
+type FileAttachment struct {
+	Data   string `json:"data"`
+	URI    string `json:"uri"`
+	Mime   string `json:"mime"`
+	Name   string `json:"name"`
+	Source struct {
+		Type string `json:"type"`
+		URI  string `json:"uri"`
+	} `json:"source"`
 }
 
 type ModelRef struct {
@@ -362,7 +398,14 @@ type Model struct {
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Enabled    bool   `json:"enabled"`
-	Limit      struct {
+	// Type is chat (or empty) for a model that can back a session; image,
+	// video, embedding... models only serve their own generate tools.
+	Type         string `json:"type"`
+	Capabilities struct {
+		Input  []string `json:"input"`
+		Output []string `json:"output"`
+	} `json:"capabilities"`
+	Limit struct {
 		Context int `json:"context"`
 		Output  int `json:"output"`
 	} `json:"limit"`
@@ -391,6 +434,26 @@ func (c *Client) StreamEvents(ctx context.Context) (*http.Response, error) {
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		resp.Body.Close()
 		return nil, &APIError{Method: "GET", Path: "/api/event", Status: resp.StatusCode, Body: string(b)}
+	}
+	return resp, nil
+}
+
+// Get streams a raw GET of path (query included). The caller must close
+// the body. Non-2xx answers come back as an *APIError.
+func (c *Client) Get(ctx context.Context, path string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", c.baseURL+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth("opencode", c.password)
+	resp, err := c.longHTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		return nil, &APIError{Method: "GET", Path: path, Status: resp.StatusCode, Body: string(b)}
 	}
 	return resp, nil
 }

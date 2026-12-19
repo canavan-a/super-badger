@@ -414,3 +414,22 @@ test('rebuildFromHistory clears a Compacting banner whose end was missed', () =>
   expect(rebuildFromHistory(prev, compaction('completed')).notice).toBeNull();
   expect(rebuildFromHistory(prev, compaction('running')).notice).toBe('Compacting…');
 });
+
+test('image parts: kept with their url, dropped without one', () => {
+  const state = apply(
+    emptyChatState,
+    msg('u1', 'user', done),
+    textPart('u1', 'u1/text/0', 'what is this?'),
+    {type: 'part', messageID: 'u1', partID: 'u1/file/0', kind: 'image', url: '/media/abc', mime: 'image/png', name: 'a.png'},
+    {type: 'part', messageID: 'u1', partID: 'u1/file/1', kind: 'image'},
+  );
+  const turn = getTurn(state, 'u1')!;
+  expect(turn.partOrder).toEqual(['u1/text/0', 'u1/file/0']);
+  expect(turn.parts['u1/file/0']).toEqual({
+    kind: 'image',
+    id: 'u1/file/0',
+    url: '/media/abc',
+    mime: 'image/png',
+    name: 'a.png',
+  });
+});

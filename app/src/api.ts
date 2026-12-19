@@ -51,12 +51,20 @@ export interface ModelLimit {
   output: number;
 }
 
+// What a model takes in and puts out ("text", "image", ...) — from
+// opencode's own model capabilities (see server/api/limits.go's modelOut).
+export interface ModelModalities {
+  input?: string[];
+  output?: string[];
+}
+
 export interface OpencodeProviderModel {
   id?: string;
   name?: string;
   // What opencode compacts against right now (see GET /limits for where
   // it comes from).
   limit?: ModelLimit;
+  modalities?: ModelModalities;
 }
 
 export interface OpencodeProvider {
@@ -69,6 +77,35 @@ export interface OpencodeProvider {
 export interface OpencodeProvidersResponse {
   providers: OpencodeProvider[];
   default: Record<string, string>;
+  // opencode has an image model, so every agent is offered its
+  // image_generate tool (its images show up in the chat on their own).
+  imageGeneration?: boolean;
+}
+
+// Whether a station's model takes images as input — what gates the
+// composer's image picker. False when the model isn't listed (or an older
+// server sends no modalities).
+export function modelAcceptsImages(resp: OpencodeProvidersResponse, providerId: string, modelId: string): boolean {
+  const model = resp.providers.find(p => p.id === providerId)?.models[modelId];
+  return !!model?.modalities?.input?.includes('image');
+}
+
+// An image attached to a prompt: base64 data (no data: prefix) + its mime.
+export interface PromptImage {
+  data: string;
+  mime: string;
+  name?: string;
+}
+
+// Absolute URL for a server-relative media path (an image part's url, see
+// server/opencode/media.go). An <Image> on the web can't send the
+// Authorization header, so — like the WebSocket — the token rides along as
+// a query param.
+export function mediaURL(path: string): string {
+  if (/^(https?|data):/.test(path)) return path;
+  const {serverUrl, authToken} = settingsStore.get();
+  const url = `${serverUrl}${path}`;
+  return authToken ? `${url}${url.includes('?') ? '&' : '?'}token=${encodeURIComponent(authToken)}` : url;
 }
 
 // React Native's fetch on Android runs on OkHttp with every timeout set to 0
@@ -290,10 +327,10 @@ export function getStationRunStatus(id: number): Promise<{status: 'idle' | 'busy
   return request(`/stations/${id}/status`);
 }
 
-export function promptStation(id: number, text: string): Promise<{events: EventMsg[]}> {
+export function promptStation(id: number, text: string, files?: PromptImage[]): Promise<{events: EventMsg[]}> {
   return request<{events: EventMsg[]}>(`/stations/${id}/prompt`, {
     method: 'POST',
-    body: JSON.stringify({text}),
+    body: JSON.stringify(files?.length ? {text, files} : {text}),
   });
 }
 

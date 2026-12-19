@@ -75,8 +75,9 @@ func wsSendHeartbeat(conn *websocket.Conn) error {
 }
 
 // wsClientMessage is what the app sends over a station's WebSocket:
-// {"type":"prompt","text":"..."} to queue a message (sent right away, even
-// mid-reply — see station.Service.Enqueue),
+// {"type":"prompt","text":"...","files":[{data,mime,name}]} to queue a
+// message (sent right away, even mid-reply — see station.Service.Enqueue;
+// files are base64 images, for a model that takes image input),
 // {"type":"queue_remove","id":N} to drop a queued one,
 // {"type":"permission_reply","request_id":"...","reply":"once"|"always"|"reject"}
 // to answer a pending tool-permission request, or
@@ -88,12 +89,13 @@ func wsSendHeartbeat(conn *websocket.Conn) error {
 // flows server -> client (opencode.Event JSON, forwarded as-is from the
 // shared EventBroker).
 type wsClientMessage struct {
-	Type      string     `json:"type"`
-	Text      string     `json:"text"`
-	ID        uint       `json:"id"`
-	RequestID string     `json:"request_id"`
-	Reply     string     `json:"reply"`
-	Answers   [][]string `json:"answers"`
+	Type      string                `json:"type"`
+	Text      string                `json:"text"`
+	ID        uint                  `json:"id"`
+	RequestID string                `json:"request_id"`
+	Reply     string                `json:"reply"`
+	Answers   [][]string            `json:"answers"`
+	Files     []opencode.PromptFile `json:"files"`
 }
 
 // stationWS is one persistent, bidirectional connection per Station: the app
@@ -169,8 +171,8 @@ func stationWS(svc *station.Service, broker *opencode.EventBroker) gin.HandlerFu
 					}
 				}
 				switch {
-				case msg.Type == "prompt" && msg.Text != "":
-					if err := svc.Enqueue(id, msg.Text); err != nil {
+				case msg.Type == "prompt" && (msg.Text != "" || len(msg.Files) > 0):
+					if err := svc.EnqueueFiles(id, msg.Text, msg.Files); err != nil {
 						sendErr("prompt", err)
 					}
 				case msg.Type == "queue_remove" && msg.ID != 0:

@@ -28,7 +28,11 @@ export type Part =
   | {kind: 'step-finish'; id: string; tokens?: number}
   | {kind: 'file'; id: string; label: string}
   | {kind: 'subtask'; id: string; label: string}
-  | {kind: 'notice'; id: string; text: string};
+  | {kind: 'notice'; id: string; text: string}
+  // An image in the transcript: a user's attachment, a tool's file output,
+  // or one opencode's image_generate tool made. url is server-relative (see
+  // api.mediaURL).
+  | {kind: 'image'; id: string; url: string; mime?: string; name?: string};
 
 export interface Turn {
   messageID: string;
@@ -185,6 +189,9 @@ export type EventMsg = {
     custom?: boolean;
   }[];
   clear_error?: boolean;
+  url?: string;
+  mime?: string;
+  name?: string;
 };
 
 function ensureTurn(state: ChatState, messageID: string, role: 'user' | 'assistant'): ChatState {
@@ -253,6 +260,9 @@ function partFromEvent(evt: EventMsg, id: string): Part | null {
       return {kind: 'notice', id, text: compactionText(evt.status, evt.error)};
     case 'notice':
       return {kind: 'notice', id, text: evt.text ?? ''};
+    case 'image':
+      if (!evt.url) return null;
+      return {kind: 'image', id, url: evt.url, mime: evt.mime, name: evt.name};
     default:
       return null;
   }

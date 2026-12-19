@@ -231,7 +231,11 @@ func isHostAddr(ip net.IP, addrs func() ([]net.Addr, error)) bool {
 }
 
 // providersOut keeps GET /providers' original shape ({providers: [{id,
-// name, models: {id: {id, name}}}]}) and adds each model's limit.
+// name, models: {id: {id, name}}}]}) and adds each model's limit and
+// modalities (what it takes in and puts out: "text", "image", ...; the app
+// offers an image picker only for a model whose input includes "image").
+// imageGeneration says whether opencode has an image model, which is what
+// offers every agent its image_generate tool.
 type providerOut struct {
 	ID      string              `json:"id"`
 	Name    string              `json:"name"`
@@ -246,6 +250,23 @@ type modelOut struct {
 		Context int `json:"context"`
 		Output  int `json:"output"`
 	} `json:"limit"`
+	Modalities struct {
+		Input  []string `json:"input"`
+		Output []string `json:"output"`
+	} `json:"modalities"`
+}
+
+// chatModel reports whether m can back a session (not an image, video,
+// embedding... model, which only serves its own generate tool).
+func chatModel(m opencode.Model) bool { return m.Type == "" || m.Type == "chat" }
+
+func hasModality(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
 }
 
 func listProviders(oc *opencode.Client) gin.HandlerFunc {
@@ -267,13 +288,27 @@ func listProviders(oc *opencode.Client) gin.HandlerFunc {
 			byID[p.ID] = po
 			out = append(out, po)
 		}
+		imageGeneration := false
 		for _, m := range models {
 			po := byID[m.ProviderID]
 			if po == nil || (!m.Enabled && m.Status != "active") {
 				continue
 			}
+			if !chatModel(m) {
+				if m.Type == "image" || hasModality(m.Capabilities.Output, "image") {
+					imageGeneration = true
+				}
+				continue
+			}
 			mo := modelOut{ID: m.ID, Name: m.Name}
 			mo.Limit.Context, mo.Limit.Output = m.Limit.Context, m.Limit.Output
+			mo.Modalities.Input, mo.Modalities.Output = m.Capabilities.Input, m.Capabilities.Output
+			if mo.Modalities.Input == nil {
+				mo.Modalities.Input = []string{"text"}
+			}
+			if mo.Modalities.Output == nil {
+				mo.Modalities.Output = []string{"text"}
+			}
 			po.Models[m.ID] = mo
 		}
 		// Providers without a usable model can't back a station.
@@ -283,7 +318,7 @@ func listProviders(oc *opencode.Client) gin.HandlerFunc {
 				kept = append(kept, p)
 			}
 		}
-		c.JSON(http.StatusOK, gin.H{"providers": kept, "default": gin.H{}})
+		c.JSON(http.StatusOK, gin.H{"providers": kept, "default": gin.H{}, "imageGeneration": imageGeneration})
 	}
 }
 

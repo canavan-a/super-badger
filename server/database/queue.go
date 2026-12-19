@@ -9,14 +9,24 @@ import (
 // QueuedMessage is one prompt on its way to its Station's session (see
 // station/queue.go for how and when it's sent).
 type QueuedMessage struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	StationID uint      `gorm:"not null" json:"station_id"`
-	Text      string    `gorm:"not null" json:"text"`
+	ID        uint   `gorm:"primaryKey" json:"id"`
+	StationID uint   `gorm:"not null" json:"station_id"`
+	Text      string `gorm:"not null" json:"text"`
+	// Files is the JSON list of inline files (opencode.PromptFile) attached
+	// to the prompt; clients only see how many (Images).
+	Files     string    `gorm:"not null;default:''" json:"-"`
+	Images    int       `gorm:"not null;default:0" json:"images,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
 func EnqueueMessage(db *gorm.DB, stationID uint, text string) (QueuedMessage, error) {
-	m := QueuedMessage{StationID: stationID, Text: text}
+	return EnqueueMessageFiles(db, stationID, text, "", 0)
+}
+
+// EnqueueMessageFiles queues a prompt with attached files (filesJSON, see
+// QueuedMessage.Files), images of them images.
+func EnqueueMessageFiles(db *gorm.DB, stationID uint, text, filesJSON string, images int) (QueuedMessage, error) {
+	m := QueuedMessage{StationID: stationID, Text: text, Files: filesJSON, Images: images}
 	err := db.Create(&m).Error
 	return m, err
 }

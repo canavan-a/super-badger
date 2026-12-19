@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -22,6 +23,7 @@ import (
 //	                   step             tokens (the step's usage)
 //	                   compaction       status: running|completed|failed, reason, error?
 //	                   notice           text
+//	                   image            url (on this server, see media.go), mime, name?
 //	status           {status: busy|idle|retry, attempt?, at?, error?}
 //	compaction       {phase: started|ended|failed, reason: auto|manual, error?}
 //	usage            {tokens (last step: what the context holds now), cost (session total), contextLimit?}
@@ -32,7 +34,7 @@ import (
 //	question.asked   {id, questions: [{key, question, header, options[{label,description}], multiple, custom}]}
 //	question.replied / question.rejected {id}
 //	resync           {} the server's opencode stream reconnected: rebuild from history
-//	inbox            {items: [{id, text}]} snapshot of the user's prompts opencode has
+//	inbox            {items: [{id, text, images?}]} snapshot of the user's prompts opencode has
 //	                   taken but not yet handed to the agent (it does at the next step,
 //	                   which in a long thinking stretch can take a while); clients show
 //	                   them stacked as sent-and-waiting until they land in the transcript
@@ -76,13 +78,19 @@ type Event struct {
 	Questions  []Question      `json:"questions,omitempty"`
 
 	Items []InboxItem `json:"items,omitempty"`
+
+	// image parts
+	URL  string `json:"url,omitempty"`
+	Mime string `json:"mime,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 // InboxItem is one prompt opencode holds for a busy session until the agent
 // reaches its next step (see the inbox event).
 type InboxItem struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
+	ID     string `json:"id"`
+	Text   string `json:"text"`
+	Images int    `json:"images,omitempty"`
 }
 
 // Tokens is one step's usage. Ctx is what the context window holds after
@@ -249,11 +257,11 @@ type Translator struct {
 type sessionState struct {
 	inbox      map[string]inboxItem // inbox ID -> prompt, until delivered
 	inboxOrder []string             // inbox IDs, oldest first
-	tools    map[string]*Event    // call ID -> latest tool part
-	streaming map[string]*Event    // part ID -> text/reasoning part still streaming
-	lastStep  *Tokens
-	cost      float64
-	model     ModelRef
+	tools      map[string]*Event    // call ID -> latest tool part
+	streaming  map[string]*Event    // part ID -> text/reasoning part still streaming
+	lastStep   *Tokens
+	cost       float64
+	model      ModelRef
 }
 
 func NewTranslator() *Translator { return &Translator{sessions: map[string]*sessionState{}} }
@@ -295,7 +303,7 @@ func (s *sessionState) inboxEvent(sid string) Event {
 	items := []InboxItem{}
 	for _, id := range s.inboxOrder {
 		if it, ok := s.inbox[id]; ok && !it.synthetic {
-			items = append(items, InboxItem{ID: id, Text: it.text})
+			items = append(items, InboxItem{ID: id, Text: it.text, Images: countImages(it.files)})
 		}
 	}
 	return Event{Type: "inbox", SessionID: sid, Items: items}
@@ -353,8 +361,10 @@ type evData struct {
 	Item               struct {
 		Type    string `json:"type"`
 		Payload struct {
-			Text        string `json:"text"`
-			Description string `json:"description"`
+			Text        string           `json:"text"`
+			Description string           `json:"description"`
+			Files       []FileAttachment `json:"files"`
+			Metadata    json.RawMessage  `json:"metadata"`
 		} `json:"payload"`
 	} `json:"item"`
 	Form *Form `json:"form"`
@@ -364,9 +374,13 @@ type evData struct {
 	Metadata  json.RawMessage `json:"metadata"`
 }
 
+// contentText is one item of a tool result: text, or a file (Tool.FileContent).
 type contentText struct {
 	Type string `json:"type"`
 	Text string `json:"text"`
+	URI  string `json:"uri"`
+	Mime string `json:"mime"`
+	Name string `json:"name"`
 }
 
 // structuredErr reads an error that may be {type,message} or a bare string.
@@ -425,7 +439,10 @@ func (t *Translator) Translate(env Envelope) []Event {
 			if _, seen := s.inbox[d.InboxID]; !seen {
 				s.inboxOrder = append(s.inboxOrder, d.InboxID)
 			}
-			s.inbox[d.InboxID] = inboxItem{text: d.Item.Payload.Text, description: d.Item.Payload.Description, synthetic: d.Item.Type == "synthetic"}
+			s.inbox[d.InboxID] = inboxItem{
+				text: d.Item.Payload.Text, description: d.Item.Payload.Description, synthetic: d.Item.Type == "synthetic",
+				files: d.Item.Payload.Files, metadata: d.Item.Payload.Metadata,
+			}
 			if d.Item.Type == "user" {
 				return []Event{s.inboxEvent(sid)}
 			}
@@ -436,7 +453,7 @@ func (t *Translator) Translate(env Envelope) []Event {
 			return nil
 		}
 		s.dropInbox(d.InboxID)
-		m := Message{ID: d.InboxID, Type: "user", Text: item.text, Description: item.description}
+		m := Message{ID: d.InboxID, Type: "user", Text: item.text, Description: item.description, Files: item.files, Metadata: item.metadata}
 		if item.synthetic {
 			m.Type = "synthetic"
 		}
@@ -546,6 +563,11 @@ func (t *Translator) Translate(env Envelope) []Event {
 			p.Status = "completed"
 			p.Output = joinContent(d.Content)
 			delete(s.tools, d.ID)
+			out := []Event{*p}
+			for _, img := range toolImages(mid, d.ID, d.Content) {
+				out = append(out, ev(img))
+			}
+			return out
 		case "session.tool.failed":
 			p.Status = "error"
 			p.Error = errText(structuredErr(d.Error))
@@ -604,13 +626,37 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 		case "user":
 			add(Event{Type: "msg", MessageID: m.ID, Role: "user", Done: true, Time: m.Time.Created})
 			add(Event{Type: "part", MessageID: m.ID, PartID: textPartID(m.ID, "text", 0), Kind: "text", Text: m.Text})
+			for i, f := range m.Files {
+				partID := m.ID + "/file/" + strconv.Itoa(i)
+				if IsImageMime(f.Mime) {
+					if id, ok := registerAttachment(f); ok {
+						add(Event{Type: "part", MessageID: m.ID, PartID: partID, Kind: "image", URL: MediaURL(id), Mime: f.Mime, Name: f.Name})
+						continue
+					}
+				}
+				name := f.Name
+				if name == "" {
+					name = f.Mime
+				}
+				add(Event{Type: "part", MessageID: m.ID, PartID: partID, Kind: "notice", Text: "Attached " + name})
+			}
 		case "synthetic":
 			label := m.Description
 			if label == "" {
 				label = "Context added"
 			}
+			path, state, done := generatedImage(m)
+			if !done && state != "" && state != "completed" {
+				label += " " + state
+			}
 			add(Event{Type: "msg", MessageID: m.ID, Role: "user", Done: true, Time: m.Time.Created})
 			add(Event{Type: "part", MessageID: m.ID, PartID: m.ID + "/notice", Kind: "notice", Text: label})
+			if done {
+				if id, ok := registerPath("", path); ok {
+					src, _ := LookupMedia(id)
+					add(Event{Type: "part", MessageID: m.ID, PartID: m.ID + "/image", Kind: "image", URL: MediaURL(id), Mime: src.Mime, Name: filepath.Base(path)})
+				}
+			}
 		case "assistant":
 			add(Event{Type: "msg", MessageID: m.ID, Role: "assistant", Time: m.Time.Created})
 			ord := map[string]int{}
@@ -639,9 +685,11 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 					if p.Tool == "" {
 						p.Tool = "tool"
 					}
+					var images []Event
 					switch st.Status {
 					case "completed":
 						p.Output = joinContent(st.Content)
+						images = toolImages(m.ID, c.ID, st.Content)
 					case "error", "failed":
 						p.Status = "error"
 						p.Error = errText(structuredErr(st.Error))
@@ -649,6 +697,9 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 						p.Status = "pending"
 					}
 					add(p)
+					for _, img := range images {
+						add(img)
+					}
 				}
 			}
 			done := m.Time.Completed != 0 || m.Error != nil
@@ -696,4 +747,33 @@ func LastUsage(sessionID string, newestFirst []Message, cost float64) *Event {
 type inboxItem struct {
 	text, description string
 	synthetic         bool
+	files             []FileAttachment
+	metadata          json.RawMessage
+}
+
+func countImages(files []FileAttachment) int {
+	n := 0
+	for _, f := range files {
+		if IsImageMime(f.Mime) {
+			n++
+		}
+	}
+	return n
+}
+
+// toolImages turns the image files in a tool's result into image parts,
+// shown after the tool part itself.
+func toolImages(messageID, toolID string, content []contentText) []Event {
+	var out []Event
+	for i, c := range content {
+		if c.Type != "file" || !IsImageMime(c.Mime) {
+			continue
+		}
+		id, ok := registerURI(c.Mime, c.URI)
+		if !ok {
+			continue
+		}
+		out = append(out, Event{Type: "part", MessageID: messageID, PartID: toolID + "/file/" + strconv.Itoa(i), Kind: "image", URL: MediaURL(id), Mime: c.Mime, Name: c.Name})
+	}
+	return out
 }
