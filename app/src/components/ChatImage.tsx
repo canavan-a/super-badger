@@ -3,7 +3,7 @@ import {ActivityIndicator, Image, Modal, Pressable, StyleSheet, Text, View} from
 
 import {mediaURL} from '../api';
 import {Theme} from '../theme';
-import {Icon} from './Icon';
+import {ImageViewer} from './ImageViewer';
 
 // The widest an image shows inline in a bubble; tall images are capped too
 // so one portrait shot can't take over the whole chat.
@@ -76,13 +76,8 @@ export const ChatImage = React.memo(function ChatImage({
           </View>
         )}
       </Pressable>
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.viewer} onPress={() => setOpen(false)} accessibilityLabel="Close image">
-          <Image source={{uri}} style={styles.viewerImage} resizeMode="contain" />
-          <View style={styles.viewerClose}>
-            <Icon name="close" size={22} color="#fff" />
-          </View>
-        </Pressable>
+      <Modal visible={open} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setOpen(false)}>
+        <ImageViewer uri={uri} aspect={aspect} onClose={() => setOpen(false)} />
       </Modal>
     </>
   );
@@ -109,21 +104,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 2,
     borderRadius: 4,
-  },
-  viewer: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.92)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  viewerImage: {
-    width: '100%',
-    height: '100%',
-  },
-  viewerClose: {
-    position: 'absolute',
-    top: 24,
-    right: 16,
-    padding: 8,
   },
 });
