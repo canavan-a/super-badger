@@ -124,6 +124,32 @@ func TestShowAndDecodeImage(t *testing.T) {
 	if imgs := res.Metadata[MetadataKey].(map[string]any)["images"].([]ToolImage); imgs[0].Path != "/work/shot.png" {
 		t.Fatalf("result = %+v", res)
 	}
+	// An image image generation made is already in the chat, under its
+	// notice: shown once, not again by show_image. A failed job shows
+	// nothing, so its path still can be.
+	fake.set(func(f *fakeOpencode) {
+		f.files["/work/gen.png"] = pngBytes
+		f.files["/work/retry.png"] = pngBytes
+		f.messages[testSession] = []opencode.Message{
+			{ID: "s2", Type: "synthetic", Description: "Image generation",
+				Metadata: json.RawMessage(`{"source":"generate_image","state":"error","path":"/work/retry.png"}`)},
+			{ID: "s1", Type: "synthetic", Description: "Image generation",
+				Metadata: json.RawMessage(`{"source":"generate_image","state":"completed","path":"/work/gen.png"}`),
+				Text:     "Image request finished. Saved image: /work/gen.png (comfy)."},
+		}
+	})
+	res, err = runTool(t, svc, ToolShowImage, `{"path":"./gen.png"}`)
+	if err != nil || res.Metadata != nil || !strings.Contains(res.Content, "already in the chat") {
+		t.Fatalf("generated image: %+v, %v", res, err)
+	}
+	if res, err = runTool(t, svc, ToolShowImage, `{"path":"retry.png"}`); err != nil || res.Metadata == nil {
+		t.Fatalf("failed job's path: %+v, %v", res, err)
+	}
+	if res, err = runTool(t, svc, ToolShowImage, `{"path":"shot.png"}`); err != nil || res.Metadata == nil {
+		t.Fatalf("an image of its own: %+v, %v", res, err)
+	}
+	fake.set(func(f *fakeOpencode) { f.messages[testSession] = nil })
+
 	if _, err := runTool(t, svc, ToolShowImage, `{"path":"notes.txt"}`); err == nil || !strings.Contains(err.Error(), "isn't an image") {
 		t.Fatalf("err = %v", err)
 	}

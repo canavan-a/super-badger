@@ -465,10 +465,33 @@ func runShowImage(ctx context.Context, s *Service, st database.Station, raw json
 	if err != nil {
 		return ToolResult{}, err
 	}
+	if s.generatedInChat(ctx, st, abs) {
+		return ToolResult{Content: abs + " came from image generation, so it's already in the chat; it wasn't shown again."}, nil
+	}
 	return ToolResult{
 		Content:  "Showed " + abs + " to the user.",
 		Metadata: showImages(ToolImage{Path: abs, Mime: mime, Name: filepath.Base(abs)}),
 	}, nil
+}
+
+// generatedHistory is how many of a session's latest image-generation
+// notices show_image checks a path against.
+const generatedHistory = 50
+
+// generatedInChat reports whether abs is an image opencode's image
+// generation made in st's session: the chat already shows it under the
+// generation notice, so show_image would put it there twice. A session that
+// isn't a station's, or messages that can't be read, count as no: showing
+// an image twice beats not showing it.
+func (s *Service) generatedInChat(ctx context.Context, st database.Station, abs string) bool {
+	if st.OpencodeSessionID == "" {
+		return false
+	}
+	page, err := s.oc.Messages(ctx, st.OpencodeSessionID, opencode.MessagesParams{Limit: generatedHistory, Type: "synthetic"})
+	if err != nil {
+		return false
+	}
+	return opencode.GeneratedImagePaths(page.Messages)[filepath.Clean(abs)]
 }
 
 // runShowVideo checks the file is a video within the size limit. The bytes

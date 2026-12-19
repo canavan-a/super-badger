@@ -250,6 +250,22 @@ func generatedImage(m Message) (path, state string, ok bool) {
 	return "", meta.State, false
 }
 
+// GeneratedImagePaths returns the files finished "Image generation" notices
+// among msgs report (cleaned absolute paths): images the chat already shows
+// under the notice.
+func GeneratedImagePaths(msgs []Message) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range msgs {
+		if m.Type != "synthetic" {
+			continue
+		}
+		if path, _, ok := generatedImage(m); ok {
+			out[filepath.Clean(path)] = true
+		}
+	}
+	return out
+}
+
 // InlineImageURL registers an inline (base64) image and returns its /media
 // URL: for images that aren't in opencode yet (a queued message's).
 func InlineImageURL(mime, data string) string {
