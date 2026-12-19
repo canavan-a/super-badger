@@ -34,6 +34,7 @@ type fakeOpencode struct {
 	providers  []map[string]any  // GET /api/provider
 	bodies     []map[string]any  // every prompt body, as sent
 	files      map[string][]byte // opencode's file API: absolute path -> bytes
+	creds      []map[string]any  // GET /api/credential
 }
 
 func (f *fakeOpencode) handler() http.Handler {
@@ -167,6 +168,15 @@ func (f *fakeOpencode) handler() http.Handler {
 			return
 		}
 		_, _ = w.Write(b)
+	})
+	mux.HandleFunc("GET /api/credential", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		out := f.creds
+		if out == nil {
+			out = []map[string]any{}
+		}
+		wrap(w, out)
 	})
 	mux.HandleFunc("GET /api/provider", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

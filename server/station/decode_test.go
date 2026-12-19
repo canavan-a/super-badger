@@ -47,6 +47,12 @@ func TestImagesAreDecodedForATextModel(t *testing.T) {
 			http.NotFound(w, r)
 			return
 		}
+		// The provider's key lives in opencode's credential store, as
+		// nixllm's does: it must be sent all the same.
+		if r.Header.Get("Authorization") != "Bearer stored-key" {
+			http.Error(w, `{"error":{"message":"Invalid API Key"}}`, http.StatusUnauthorized)
+			return
+		}
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		mu.Lock()
@@ -57,6 +63,10 @@ func TestImagesAreDecodedForATextModel(t *testing.T) {
 	t.Cleanup(dec.Close)
 	fake.set(func(f *fakeOpencode) {
 		f.providers = []map[string]any{{"id": "vis", "settings": map[string]any{"baseURL": dec.URL + "/v1"}}}
+		f.creds = []map[string]any{
+			{"id": "c0", "integrationID": "vis", "label": "old", "active": false, "value": map[string]any{"type": "key", "key": "old-key"}},
+			{"id": "c1", "integrationID": "vis", "label": "nixllm", "active": true, "value": map[string]any{"type": "key", "key": "stored-key"}},
+		}
 	})
 	d := database.ImageDecoder{Name: "VL 8B", ProviderID: "vis", ModelID: "qwen3-vl-8b", Prompt: "Say what it is."}
 	if err := database.CreateImageDecoder(svc.db, &d); err != nil {

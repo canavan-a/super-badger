@@ -614,3 +614,37 @@ func (c *Client) WriteFile(ctx context.Context, dir, path string, data []byte) (
 	}
 	return out.Data.Path, nil
 }
+
+// Credential is a key opencode keeps for a provider (an "integration"),
+// added with opencode's own login flow rather than in its config.
+type Credential struct {
+	ID            string `json:"id"`
+	IntegrationID string `json:"integrationID"`
+	Active        bool   `json:"active"`
+	Value         struct {
+		Type string `json:"type"`
+		Key  string `json:"key"`
+	} `json:"value"`
+}
+
+func (c *Client) Credentials(ctx context.Context) ([]Credential, error) {
+	var out []Credential
+	err := c.do(ctx, "GET", "/api/credential", nil, &out)
+	return out, err
+}
+
+// ProviderKeys returns each provider's active API key from opencode's
+// credential store, keyed by provider ID.
+func (c *Client) ProviderKeys(ctx context.Context) (map[string]string, error) {
+	creds, err := c.Credentials(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, cr := range creds {
+		if cr.Active && cr.Value.Type == "key" && cr.Value.Key != "" {
+			out[cr.IntegrationID] = cr.Value.Key
+		}
+	}
+	return out, nil
+}

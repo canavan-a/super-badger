@@ -460,15 +460,25 @@ type providerEndpoint struct {
 }
 
 // providerEndpoints fetches opencode's provider list once and returns each
-// provider's connection info keyed by ID.
+// provider's connection info keyed by ID. The API key is the provider's own
+// (from opencode's config) or, failing that, its active key in opencode's
+// credential store, the one opencode itself sends.
 func (s *Service) providerEndpoints(ctx context.Context) (map[string]providerEndpoint, error) {
 	providers, err := s.oc.Providers(ctx)
 	if err != nil {
 		return nil, err
 	}
+	keys, err := s.oc.ProviderKeys(ctx)
+	if err != nil {
+		keys = nil // no stored keys to fall back on; config keys still apply
+	}
 	out := make(map[string]providerEndpoint, len(providers))
 	for _, p := range providers {
-		out[p.ID] = providerEndpoint{BaseURL: p.Settings.BaseURL, APIKey: p.Settings.APIKey}
+		key := p.Settings.APIKey
+		if key == "" {
+			key = keys[p.ID]
+		}
+		out[p.ID] = providerEndpoint{BaseURL: p.Settings.BaseURL, APIKey: key}
 	}
 	return out, nil
 }
