@@ -20,14 +20,33 @@
 //    summary is recorded as-is). If even that fails, super-badger rolls the
 //    station over to a new session.
 //
+// 3. super-badger's agent tools (generate_image, show_image, decode_image,
+//    ...; see server/station/tools.go). This plugin knows nothing about any
+//    of them: it registers whatever GET <superbadgerURL>/internal/tools lists
+//    (name, description, JSON Schema input) and relays each call to
+//    POST <superbadgerURL>/internal/tools/<name>, which does the work and
+//    answers {content, metadata} or {error}. Which tools are on, and their
+//    settings (endpoints, models), live in super-badger and are edited in
+//    the app; a change shows up here on the next poll.
+//
 // Options (opencode.json `plugins: [{ package, options }]`), all optional:
-//   superbadgerURL   e.g. "http://127.0.0.1:8081" - per-model overrides
-//   tokenFile        file holding the bearer token for /internal/limits
+//   superbadgerURL   e.g. "http://127.0.0.1:8081" - per-model overrides and tools
+//   tokenFile        file holding the bearer token for /internal/*
 //   providers        provider IDs to probe (default: every openai-compatible one but "opencode")
 //   probeIntervalMs  default 10000
 //   maxOutput        cap for the derived output limit, default 8192
 import { Plugin } from "@opencode/plugin"
 import { readFileSync } from "node:fs"
+
+// A tool as super-badger lists it (GET /internal/tools).
+interface ToolDef {
+  name: string
+  description: string
+  input: Record<string, unknown> // JSON Schema
+}
+
+const isToolDef = (t: any): t is ToolDef =>
+  typeof t?.name === "string" && /^[a-zA-Z0-9_-]+$/.test(t.name) && typeof t.description === "string" && typeof t.input === "object"
 import {
   type Overrides,
   PROBE_TIMEOUT_MS,
@@ -59,13 +78,17 @@ export default Plugin.define({
     let overrides: Overrides = {}
     let lastStatus = 200 // of the last /internal/limits answer
 
+    const sbHeaders = (): Record<string, string> => {
+      const token = tokenFile ? readFileSync(tokenFile, "utf8").trim() : undefined
+      return token ? { authorization: `Bearer ${token}` } : {}
+    }
+
     const loadOverrides = async (): Promise<Overrides> => {
       if (!sbURL) return {}
       try {
-        const token = tokenFile ? readFileSync(tokenFile, "utf8").trim() : undefined
         const res = await fetch(`${sbURL}/internal/limits`, {
           signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
-          headers: token ? { authorization: `Bearer ${token}` } : undefined,
+          headers: sbHeaders(),
         })
         if (!res.ok) {
           // Logged once per status, not every poll: a 403 here means
@@ -107,7 +130,62 @@ export default Plugin.define({
       }
     })
 
+    // ---- tools ----
+
+    let tools: ToolDef[] = []
+    let toolsKey = "[]"
+
+    // undefined: couldn't ask (keep what's registered).
+    const loadTools = async (): Promise<ToolDef[] | undefined> => {
+      if (!sbURL) return []
+      try {
+        const res = await fetch(`${sbURL}/internal/tools`, { signal: AbortSignal.timeout(PROBE_TIMEOUT_MS), headers: sbHeaders() })
+        if (!res.ok) return undefined
+        const body: any = await res.json()
+        return Array.isArray(body?.tools) ? body.tools.filter(isToolDef) : []
+      } catch {
+        return undefined
+      }
+    }
+
+    const callTool = async (name: string, input: unknown, call: any) => {
+      const res = await fetch(`${sbURL}/internal/tools/${encodeURIComponent(name)}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...sbHeaders() },
+        body: JSON.stringify({ sessionID: call?.sessionID, input: input ?? {} }),
+        signal: call?.signal,
+      })
+      const body: any = await res.json().catch(() => ({ error: `super-badger answered HTTP ${res.status}` }))
+      if (!res.ok || body?.error) throw new Error(String(body?.error ?? `super-badger answered HTTP ${res.status}`))
+      return { content: String(body?.content ?? ""), ...(body?.metadata ? { metadata: body.metadata } : {}) }
+    }
+
+    await ctx.tool.transform((editor: any) => {
+      for (const t of tools) {
+        if (editor.get?.(t.name)) continue // never shadow one of opencode's own
+        editor.add({
+          name: t.name,
+          description: t.description,
+          input: t.input,
+          options: { codemode: false },
+          execute: (input: unknown, call: any) => callTool(t.name, input, call),
+        })
+      }
+    })
+
+    const refreshTools = async () => {
+      const next = await loadTools()
+      if (!next) return
+      const key = JSON.stringify(next)
+      if (key === toolsKey) return
+      tools = next
+      toolsKey = key
+      debug("tools changed", next.map((t) => t.name))
+      await ctx.tool.reload()
+    }
+
     const refresh = async () => {
+      await refreshTools().catch((e) => console.error("superbadger: tools refresh failed", e))
       const [detected, ov] = await Promise.all([detect(), loadOverrides()])
       const changed =
         JSON.stringify([...detected].sort()) !== JSON.stringify([...byProvider].sort()) ||

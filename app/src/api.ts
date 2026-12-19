@@ -83,6 +83,9 @@ export interface OpencodeProvidersResponse {
   // opencode has an image model, so every agent is offered its
   // image_generate tool (its images show up in the chat on their own).
   imageGeneration?: boolean;
+  // opencode's image-generation models and where they're served — offered
+  // to fill in the generate_image tool's endpoint.
+  imageModels?: {provider_id: string; model_id: string; name: string; baseURL?: string}[];
 }
 
 // Whether a station's model takes images as input — what gates the
@@ -374,6 +377,11 @@ export interface ImageDecoder {
   model_id: string;
   // What the decoder is asked; empty uses the server's default prompt.
   prompt: string;
+  // The decode request: the description's length cap, its temperature, and
+  // how long to wait for it (the model may have to load first).
+  max_tokens: number;
+  temperature: number;
+  timeout_seconds: number;
   is_default: boolean;
   // Off the home screen; still usable.
   hidden: boolean;
@@ -400,7 +408,14 @@ export function createDecoder(params: {
 
 export function updateDecoder(
   id: number,
-  updates: {name?: string; prompt?: string; hidden?: boolean},
+  updates: {
+    name?: string;
+    prompt?: string;
+    hidden?: boolean;
+    max_tokens?: number;
+    temperature?: number;
+    timeout_seconds?: number;
+  },
 ): Promise<ImageDecoder> {
   return request<ImageDecoder>(`/decoders/${id}`, {method: 'PATCH', body: JSON.stringify(updates)});
 }
@@ -411,6 +426,48 @@ export function setDefaultDecoder(id: number): Promise<ImageDecoder> {
 
 export function deleteDecoder(id: number): Promise<void> {
   return request<void>(`/decoders/${id}`, {method: 'DELETE'});
+}
+
+// An agent tool super-badger offers opencode's models (generate_image,
+// show_image, decode_image, ...; see server/station/tools.go). The server
+// describes each one's settings (fields), so the app renders them without
+// knowing any tool.
+export interface ToolField {
+  key: string;
+  label: string;
+  hint?: string;
+  placeholder?: string;
+  kind: 'text' | 'url' | 'number' | 'secret' | 'multiline';
+  required?: boolean;
+  // Applies when the setting is empty.
+  default?: string;
+}
+
+export interface AgentTool {
+  name: string;
+  title: string;
+  about: string;
+  default_description: string;
+  enabled: boolean;
+  fields: ToolField[];
+  // Every setting but secrets (secrets_set says which of those are set).
+  config: Record<string, string>;
+  secrets_set: string[];
+  // Enabled and ready; not_ready says what's missing.
+  offered: boolean;
+  not_ready?: string;
+}
+
+export function listTools(): Promise<{tools: AgentTool[]}> {
+  return request<{tools: AgentTool[]}>('/tools');
+}
+
+// A secret left out of config keeps its stored value; clear removes it.
+export function saveTool(
+  name: string,
+  body: {enabled: boolean; config: Record<string, string>; clear?: string[]},
+): Promise<{tools: AgentTool[]}> {
+  return request<{tools: AgentTool[]}>(`/tools/${name}`, {method: 'PUT', body: JSON.stringify(body)});
 }
 
 // The decoder a station uses: its own, else the default. null: none.

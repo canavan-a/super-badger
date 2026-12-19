@@ -19,9 +19,10 @@ let
 
   # The super-badger opencode plugin (opencode-plugin/): detects each local
   # model's context window from its llama.cpp / Strata engine, applies the
-  # overrides super-badger stores, and redoes a compaction whose summary
-  # failed. opencode loads it straight from the store; it needs no npm
-  # dependencies.
+  # overrides super-badger stores, redoes a compaction whose summary failed,
+  # and registers super-badger's agent tools (image generation, showing and
+  # decoding images; set up in the app, run by the server). opencode loads it
+  # straight from the store; it needs no npm dependencies.
   plugin = "${self}/opencode-plugin";
 
   listenPort = lib.last (lib.splitString ":" cfg.listenAddr);
@@ -160,7 +161,9 @@ in
           description = ''
             Load super-badger's opencode plugin: per-model context limits
             detected from llama.cpp / Strata engines (with overrides from the
-            app), and recovery from compactions whose summary fails.
+            app), recovery from compactions whose summary fails, and
+            super-badger's agent tools (generate/show/decode images; turned
+            on and pointed at their endpoints in the app's Settings → Tools).
           '';
         };
         options = lib.mkOption {

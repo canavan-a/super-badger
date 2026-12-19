@@ -124,3 +124,41 @@ func TestDecodedImagesFromMetadata(t *testing.T) {
 		t.Fatalf("inbox = %+v", out)
 	}
 }
+
+func TestToolMetadataImages(t *testing.T) {
+	tr := NewTranslator()
+	out := tr.Translate(Envelope{Type: "session.tool.success", Data: json.RawMessage(`{"sessionID":"s","assistantMessageID":"a1","id":"t1",
+	  "content":[{"type":"text","text":"Showed /work/x.png to the user."}],
+	  "metadata":{"superbadger":{"images":[{"path":"/work/x.png","mime":"image/png","name":"x.png"}]}},"executed":true}`)})
+	var imgs []Event
+	for _, e := range out {
+		if e.Kind == "image" {
+			imgs = append(imgs, e)
+		}
+	}
+	if len(imgs) != 1 || imgs[0].Name != "x.png" || imgs[0].PartID != "t1/image/0" {
+		t.Fatalf("events = %+v", out)
+	}
+	src, ok := LookupMedia(strings.TrimPrefix(imgs[0].URL, "/media/"))
+	if !ok || src.Path != "/work/x.png" {
+		t.Fatalf("media %+v for %s", src, imgs[0].URL)
+	}
+
+	// The same from history.
+	raw := `[{"id":"a1","type":"assistant","time":{"created":1,"completed":2},"content":[{"type":"tool","id":"t1","name":"show_image",
+	  "state":{"status":"completed","input":{},"content":[{"type":"text","text":"ok"}],
+	    "metadata":{"superbadger":{"images":[{"data":"AAAA","mime":"image/png"}]}}}}]}]`
+	var msgs []Message
+	if err := json.Unmarshal([]byte(raw), &msgs); err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, e := range FromMessages("s", msgs) {
+		if e.Kind == "image" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("history images = %d", n)
+	}
+}

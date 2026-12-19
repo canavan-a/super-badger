@@ -17,7 +17,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -539,4 +541,76 @@ func (c *Client) doRaw(ctx context.Context, client *http.Client, method, path st
 		}
 	}
 	return nil
+}
+
+// locationQuery is opencode's location[directory]=dir query parameter; empty
+// for dir "" (the server's default location).
+func locationQuery(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return "location%5Bdirectory%5D=" + url.QueryEscape(dir)
+}
+
+// ReadFile reads path through opencode (as the opencode user): absolute, or
+// relative to dir. At most limit bytes; a longer file is an error.
+func (c *Client) ReadFile(ctx context.Context, dir, path string, limit int64) ([]byte, error) {
+	if filepath.IsAbs(path) {
+		dir, path = filepath.Dir(path), filepath.Base(path)
+	}
+	segs := strings.Split(filepath.ToSlash(path), "/")
+	for i, s := range segs {
+		segs[i] = url.PathEscape(s)
+	}
+	p := "/api/fs/read/" + strings.Join(segs, "/")
+	if q := locationQuery(dir); q != "" {
+		p += "?" + q
+	}
+	resp, err := c.Get(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%s is over %d bytes", path, limit)
+	}
+	return b, nil
+}
+
+// WriteFile writes data to path through opencode (as the opencode user):
+// absolute, or relative to dir; missing parent directories are created.
+// It returns the absolute path written.
+func (c *Client) WriteFile(ctx context.Context, dir, path string, data []byte) (string, error) {
+	q := "path=" + url.QueryEscape(path)
+	if l := locationQuery(dir); l != "" {
+		q = l + "&" + q
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", c.baseURL+"/api/experimental/fs/write?"+q, bytes.NewReader(data))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.SetBasicAuth("opencode", c.password)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode >= 300 {
+		return "", &APIError{Method: "POST", Path: "/api/experimental/fs/write", Status: resp.StatusCode, Body: string(raw)}
+	}
+	var out struct {
+		Data struct {
+			Path string `json:"path"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out.Data.Path == "" {
+		return "", fmt.Errorf("opencode fs write: unexpected answer %q", string(raw[:min(len(raw), 200)]))
+	}
+	return out.Data.Path, nil
 }

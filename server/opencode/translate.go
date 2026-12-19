@@ -573,7 +573,7 @@ func (t *Translator) Translate(env Envelope) []Event {
 			p.Output = joinContent(d.Content)
 			delete(s.tools, d.ID)
 			out := []Event{*p}
-			for _, img := range toolImages(mid, d.ID, d.Content) {
+			for _, img := range toolImages(mid, d.ID, d.Content, d.Metadata) {
 				out = append(out, ev(img))
 			}
 			return out
@@ -702,10 +702,11 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 					ord[c.Type]++
 				case "tool":
 					var st struct {
-						Status  string          `json:"status"`
-						Input   json.RawMessage `json:"input"`
-						Content []contentText   `json:"content"`
-						Error   json.RawMessage `json:"error"`
+						Status   string          `json:"status"`
+						Input    json.RawMessage `json:"input"`
+						Content  []contentText   `json:"content"`
+						Metadata json.RawMessage `json:"metadata"`
+						Error    json.RawMessage `json:"error"`
 					}
 					_ = json.Unmarshal(c.State, &st)
 					p := Event{Type: "part", MessageID: m.ID, PartID: c.ID, Kind: "tool", Tool: c.Name, Status: st.Status, Input: st.Input}
@@ -716,7 +717,7 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 					switch st.Status {
 					case "completed":
 						p.Output = joinContent(st.Content)
-						images = toolImages(m.ID, c.ID, st.Content)
+						images = toolImages(m.ID, c.ID, st.Content, st.Metadata)
 					case "error", "failed":
 						p.Status = "error"
 						p.Error = errText(structuredErr(st.Error))
@@ -815,8 +816,37 @@ func countImages(files []FileAttachment) int {
 
 // toolImages turns the image files in a tool's result into image parts,
 // shown after the tool part itself.
-func toolImages(messageID, toolID string, content []contentText) []Event {
+func toolImages(messageID, toolID string, content []contentText, metadata json.RawMessage) []Event {
 	var out []Event
+	// super-badger's own tools (station/tools.go) put the images to show in
+	// metadata.superbadger.images, not the content: the content goes back to
+	// the model, which may not take images.
+	var meta struct {
+		SB struct {
+			Images []struct {
+				Path string `json:"path"`
+				Data string `json:"data"`
+				Mime string `json:"mime"`
+				Name string `json:"name"`
+			} `json:"images"`
+		} `json:"superbadger"`
+	}
+	if len(metadata) > 0 {
+		_ = json.Unmarshal(metadata, &meta)
+	}
+	for i, img := range meta.SB.Images {
+		var id string
+		var ok bool
+		switch {
+		case img.Data != "":
+			id, ok = media.put("data:"+img.Data, MediaSource{Mime: img.Mime, Data: img.Data}), true
+		case img.Path != "":
+			id, ok = registerPath(img.Mime, img.Path)
+		}
+		if ok {
+			out = append(out, Event{Type: "part", MessageID: messageID, PartID: toolID + "/image/" + strconv.Itoa(i), Kind: "image", URL: MediaURL(id), Mime: img.Mime, Name: img.Name})
+		}
+	}
 	for i, c := range content {
 		if c.Type != "file" || !IsImageMime(c.Mime) {
 			continue
@@ -826,6 +856,22 @@ func toolImages(messageID, toolID string, content []contentText) []Event {
 			continue
 		}
 		out = append(out, Event{Type: "part", MessageID: messageID, PartID: toolID + "/file/" + strconv.Itoa(i), Kind: "image", URL: MediaURL(id), Mime: c.Mime, Name: c.Name})
+	}
+	return out
+}
+
+// UserImages returns the images the user attached to m, in order: those
+// super-badger kept in the metadata (described by a decoder), else those
+// sent to the model as files.
+func UserImages(m Message) []FileAttachment {
+	if meta := readSBMeta(m.Metadata); meta != nil && len(meta.Images) > 0 {
+		return meta.Images
+	}
+	var out []FileAttachment
+	for _, f := range m.Files {
+		if IsImageMime(f.Mime) {
+			out = append(out, f)
+		}
 	}
 	return out
 }

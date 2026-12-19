@@ -25,17 +25,19 @@ import {
 import {ImageDecoder, listDecoders, listStations, withTimeout} from '../api';
 import {MetricSourcesSettings} from '../components/MetricSourcesSettings';
 import {StationLayoutSettings} from '../components/StationLayoutSettings';
+import {ToolSettings} from '../components/ToolSettings';
 import {VpnSettings} from '../components/VpnSettings';
 import {Route} from '../routes';
 import {settingsStore} from '../settings';
 import {DecoderList} from './DecoderScreens';
 import {THEME_OPTIONS, Theme, useThemeSetting} from '../theme';
 
-type SettingsTab = 'general' | 'stations';
+type SettingsTab = 'general' | 'stations' | 'tools';
 
 const SETTINGS_TABS: {key: SettingsTab; label: string}[] = [
   {key: 'general', label: 'General settings'},
   {key: 'stations', label: 'Station settings'},
+  {key: 'tools', label: 'Tools'},
 ];
 
 type TestState = {status: 'idle'} | {status: 'testing'} | {status: 'ok'} | {status: 'error'; message: string};
@@ -291,7 +293,9 @@ export function SettingsScreen({onNavigate}: {onNavigate: (route: Route) => void
         ))}
       </View>
 
-      {tab === 'stations' ? (
+      {tab === 'tools' ? (
+        <ToolSettings />
+      ) : tab === 'stations' ? (
         <>
           <StationLayoutSettings onDragChange={dragging => setScrollEnabled(!dragging)} />
           {decoders.length > 0 && (

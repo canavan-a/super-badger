@@ -43,6 +43,10 @@ func NewRouter(svc *station.Service, oc *opencode.Client, mv *mullvad.Client, br
 		}
 		internalLimits(db)(c)
 	})
+	// The opencode plugin's tool bridge: this host only, like the above
+	// (see api/tools.go).
+	r.GET("/internal/tools", localOnly, internalToolDefs(svc))
+	r.POST("/internal/tools/:name", localOnly, internalRunTool(svc))
 	r.Use(RequireAuth(db))
 
 	// Liveness of superbadger itself — deliberately not touching opencode or
@@ -93,6 +97,10 @@ func NewRouter(svc *station.Service, oc *opencode.Client, mv *mullvad.Client, br
 	r.PATCH("/decoders/:id", updateDecoder(db))
 	r.DELETE("/decoders/:id", deleteDecoder(db))
 	r.POST("/decoders/:id/default", setDefaultDecoder(db))
+
+	// Agent tool settings (see api/tools.go).
+	r.GET("/tools", listTools(svc))
+	r.PUT("/tools/:name", saveTool(svc))
 
 	r.GET("/providers", listProviders(oc))
 	r.GET("/models", listModels(oc))

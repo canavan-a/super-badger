@@ -68,6 +68,10 @@ func updateDecoder(db *gorm.DB) gin.HandlerFunc {
 			Name   *string `json:"name"`
 			Prompt *string `json:"prompt"`
 			Hidden *bool   `json:"hidden"`
+			// The decode request (see database.ImageDecoder).
+			MaxTokens      *int     `json:"max_tokens"`
+			Temperature    *float64 `json:"temperature"`
+			TimeoutSeconds *int     `json:"timeout_seconds"`
 		}
 		if err := c.ShouldBindJSON(&body); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
@@ -87,6 +91,27 @@ func updateDecoder(db *gorm.DB) gin.HandlerFunc {
 		}
 		if body.Hidden != nil {
 			updates["hidden"] = *body.Hidden
+		}
+		if body.MaxTokens != nil {
+			if *body.MaxTokens < 1 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "max_tokens must be at least 1"})
+				return
+			}
+			updates["max_tokens"] = *body.MaxTokens
+		}
+		if body.Temperature != nil {
+			if *body.Temperature < 0 || *body.Temperature > 2 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "temperature must be between 0 and 2"})
+				return
+			}
+			updates["temperature"] = *body.Temperature
+		}
+		if body.TimeoutSeconds != nil {
+			if *body.TimeoutSeconds < 1 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "timeout_seconds must be at least 1"})
+				return
+			}
+			updates["timeout_seconds"] = *body.TimeoutSeconds
 		}
 		if len(updates) > 0 {
 			if err := database.UpdateImageDecoder(db, id, updates); err != nil {

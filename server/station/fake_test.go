@@ -3,6 +3,7 @@ package station
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -29,9 +30,10 @@ type fakeOpencode struct {
 	created    []string
 	messages   map[string][]opencode.Message // newest first
 	contextLim int
-	modelInput []string         // model m's input modalities (nil: text only)
-	providers  []map[string]any // GET /api/provider
-	bodies     []map[string]any // every prompt body, as sent
+	modelInput []string          // model m's input modalities (nil: text only)
+	providers  []map[string]any  // GET /api/provider
+	bodies     []map[string]any  // every prompt body, as sent
+	files      map[string][]byte // opencode's file API: absolute path -> bytes
 }
 
 func (f *fakeOpencode) handler() http.Handler {
@@ -137,6 +139,34 @@ func (f *fakeOpencode) handler() http.Handler {
 		}
 		wrap(w, []map[string]any{{"id": "m", "providerID": "p", "enabled": true, "limit": map[string]int{"context": f.contextLim, "output": 2048},
 			"capabilities": map[string]any{"input": input, "output": []string{"text"}}}})
+	})
+	// File API: paths resolve against location[directory].
+	resolve := func(r *http.Request, p string) string {
+		if filepath.IsAbs(p) {
+			return filepath.Clean(p)
+		}
+		return filepath.Join(r.URL.Query().Get("location[directory]"), p)
+	}
+	mux.HandleFunc("POST /api/experimental/fs/write", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		p := resolve(r, r.URL.Query().Get("path"))
+		f.mu.Lock()
+		if f.files == nil {
+			f.files = map[string][]byte{}
+		}
+		f.files[p] = b
+		f.mu.Unlock()
+		wrap(w, map[string]string{"path": p})
+	})
+	mux.HandleFunc("GET /api/fs/read/{path...}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		b, ok := f.files[resolve(r, r.PathValue("path"))]
+		f.mu.Unlock()
+		if !ok {
+			http.Error(w, `{"_tag":"NotFound"}`, http.StatusNotFound)
+			return
+		}
+		_, _ = w.Write(b)
 	})
 	mux.HandleFunc("GET /api/provider", func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()

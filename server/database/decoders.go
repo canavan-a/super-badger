@@ -19,8 +19,13 @@ type ImageDecoder struct {
 	ModelID    string `gorm:"not null" json:"model_id"`
 	// Prompt is what the decoder is asked; empty uses the server's default
 	// (station.DefaultDecodePrompt).
-	Prompt    string `gorm:"not null;default:''" json:"prompt"`
-	IsDefault bool   `gorm:"not null;default:false" json:"is_default"`
+	Prompt string `gorm:"not null;default:''" json:"prompt"`
+	// The decode request: the description's length cap, its temperature,
+	// and how long to wait for it (the model may have to load first).
+	MaxTokens      int     `gorm:"not null;default:1024" json:"max_tokens"`
+	Temperature    float64 `gorm:"not null;default:0.2" json:"temperature"`
+	TimeoutSeconds int     `gorm:"not null;default:300" json:"timeout_seconds"`
+	IsDefault      bool    `gorm:"not null;default:false" json:"is_default"`
 	// Hidden keeps it configured (and usable) but off the app's home screen.
 	Hidden    bool      `gorm:"not null;default:false" json:"hidden"`
 	Position  int       `gorm:"not null;default:0" json:"position"`

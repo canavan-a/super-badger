@@ -166,6 +166,7 @@ export function DecoderSettingsScreen({
   const [defaultPrompt, setDefaultPrompt] = useState('');
   const [nameDraft, setNameDraft] = useState('');
   const [promptDraft, setPromptDraft] = useState('');
+  const [numbers, setNumbers] = useState({max_tokens: '', temperature: '', timeout_seconds: ''});
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -176,6 +177,13 @@ export function DecoderSettingsScreen({
         setDecoder(d);
         setNameDraft(d?.name ?? '');
         setPromptDraft(d?.prompt ?? '');
+        if (d) {
+          setNumbers({
+            max_tokens: String(d.max_tokens),
+            temperature: String(d.temperature),
+            timeout_seconds: String(d.timeout_seconds),
+          });
+        }
         if (!d) setError('This image decode model no longer exists.');
       })
       .catch(err => setError(String(err)));
@@ -188,6 +196,19 @@ export function DecoderSettingsScreen({
     } catch (err) {
       setError(String(err));
     }
+  };
+
+  const saveNumbers = () => {
+    const parsed = {
+      max_tokens: parseInt(numbers.max_tokens, 10),
+      temperature: parseFloat(numbers.temperature),
+      timeout_seconds: parseInt(numbers.timeout_seconds, 10),
+    };
+    if (Object.values(parsed).some(n => Number.isNaN(n))) {
+      setError('Length, temperature and timeout must be numbers.');
+      return;
+    }
+    save(parsed);
   };
 
   const makeDefault = async () => {
@@ -253,6 +274,35 @@ export function DecoderSettingsScreen({
         <View style={styles.rowBetween}>
           <Text style={styles.hint}>Empty uses the default shown.</Text>
           <Pressable style={styles.smallButton} onPress={() => save({prompt: promptDraft.trim()})}>
+            <Text style={styles.smallButtonText}>Save</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      <View style={styles.field}>
+        <Text style={styles.label}>Request</Text>
+        <View style={styles.numberRow}>
+          {(
+            [
+              ['max_tokens', 'Max length (tokens)'],
+              ['temperature', 'Temperature'],
+              ['timeout_seconds', 'Timeout (s)'],
+            ] as const
+          ).map(([key, label]) => (
+            <View key={key} style={styles.flex}>
+              <Text style={styles.hint}>{label}</Text>
+              <TextInput
+                style={styles.input}
+                value={numbers[key]}
+                onChangeText={v => setNumbers(n => ({...n, [key]: v}))}
+                keyboardType="numeric"
+              />
+            </View>
+          ))}
+        </View>
+        <View style={styles.rowBetween}>
+          <Text style={styles.hint}>The timeout covers the model loading, if it has to.</Text>
+          <Pressable style={styles.smallButton} onPress={saveNumbers}>
             <Text style={styles.smallButtonText}>Save</Text>
           </Pressable>
         </View>
@@ -416,6 +466,7 @@ function makeStyles(theme: Theme) {
       overflow: 'hidden',
     },
     listGap: {gap: 8},
+    numberRow: {flexDirection: 'row', gap: 8, marginBottom: 6},
     decoderRow: {
       flexDirection: 'row',
       alignItems: 'center',

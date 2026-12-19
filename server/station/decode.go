@@ -27,12 +27,8 @@ import (
 // its own.
 const DefaultDecodePrompt = `Describe this image for another AI model that cannot see it. ` +
 	`Transcribe all visible text exactly. Describe the subject, layout, objects, people, colors, ` +
-	`style and anything unusual, precisely and without guessing. If the user's message below asks ` +
-	`something about the image, make sure the description answers it.`
-
-// decodeTimeout bounds one image's description; generous, since the
-// decoder's model may have to load first.
-const decodeTimeout = 5 * time.Minute
+	`style and anything unusual, precisely and without guessing. If a question about the image ` +
+	`follows, make sure the description answers it.`
 
 // MetadataKey is where super-badger keeps its own fields in a message's
 // metadata (see opencode/translate.go's userDisplay).
@@ -94,28 +90,15 @@ func (s *Service) preparePrompt(ctx context.Context, st database.Station, text s
 	if direct {
 		return opencode.PromptInput{Text: text, Files: files}, nil
 	}
-	dec, err := database.ImageDecoderFor(s.db, st)
+	dec, ep, err := s.decoderFor(ctx, st)
 	if err != nil {
 		return opencode.PromptInput{}, err
 	}
-	if dec == nil {
-		return opencode.PromptInput{}, errNoDecoder
-	}
-	endpoints, err := s.providerEndpoints(ctx)
-	if err != nil {
-		return opencode.PromptInput{}, err
-	}
-	ep, ok := endpoints[dec.ProviderID]
-	if !ok || ep.BaseURL == "" {
-		return opencode.PromptInput{}, fmt.Errorf("image decode model %q: provider %s has no endpoint in opencode's config", dec.Name, dec.ProviderID)
-	}
-
-	prompt := dec.Prompt
-	if strings.TrimSpace(prompt) == "" {
-		prompt = DefaultDecodePrompt
-	}
-	if strings.TrimSpace(text) != "" {
-		prompt += "\n\nThe user's message: " + text
+	// The model can ask the decoder more about an image when the
+	// decode_image tool is on.
+	followUp := ""
+	if on, _ := s.toolEnabled(ctx, ToolDecodeImage); on {
+		followUp = fmt.Sprintf(" To ask about it, call %s with attachment set to its number.", ToolDecodeImage)
 	}
 
 	var b strings.Builder
@@ -123,11 +106,11 @@ func (s *Service) preparePrompt(ctx context.Context, st database.Station, text s
 	images := make([]map[string]string, 0, len(files))
 	decoded := make([]map[string]string, 0, len(files))
 	for i, f := range files {
-		desc, err := decodeImage(ctx, ep, dec.ModelID, prompt, f)
+		desc, err := describeImage(ctx, dec, ep, f, text)
 		if err != nil {
 			return opencode.PromptInput{}, fmt.Errorf("image decode model %q, image %d: %w", dec.Name, i+1, err)
 		}
-		fmt.Fprintf(&b, "\n\n[Image %d, described by the image decode model %q. You can't see the image itself; this description is all you have of it.]\n%s", i+1, dec.Name, desc)
+		fmt.Fprintf(&b, "\n\n[Image %d, described by the image decode model %q. You can't see the image itself; this description is what you have of it.%s]\n%s", i+1, dec.Name, followUp, desc)
 		images = append(images, map[string]string{"data": f.Data, "mime": f.Mime, "name": f.Name})
 		decoded = append(decoded, map[string]string{"decoder": dec.Name, "text": desc})
 	}
@@ -141,14 +124,53 @@ func (s *Service) preparePrompt(ctx context.Context, st database.Station, text s
 	}, nil
 }
 
+// decoderFor resolves st's decoder (its own, else the default) and the
+// endpoint of its provider. st may be the zero Station (a session that
+// isn't a station's): then it's the default.
+func (s *Service) decoderFor(ctx context.Context, st database.Station) (*database.ImageDecoder, providerEndpoint, error) {
+	dec, err := database.ImageDecoderFor(s.db, st)
+	if err != nil {
+		return nil, providerEndpoint{}, err
+	}
+	if dec == nil {
+		return nil, providerEndpoint{}, errNoDecoder
+	}
+	endpoints, err := s.providerEndpoints(ctx)
+	if err != nil {
+		return nil, providerEndpoint{}, err
+	}
+	ep, ok := endpoints[dec.ProviderID]
+	if !ok || ep.BaseURL == "" {
+		return nil, providerEndpoint{}, fmt.Errorf("image decode model %q: provider %s has no endpoint in opencode's config", dec.Name, dec.ProviderID)
+	}
+	return dec, ep, nil
+}
+
+// describeImage asks dec about one image: its prompt (or the default), with
+// question (the user's message, or the model's question) appended.
+func describeImage(ctx context.Context, dec *database.ImageDecoder, ep providerEndpoint, f opencode.PromptFile, question string) (string, error) {
+	prompt := dec.Prompt
+	if strings.TrimSpace(prompt) == "" {
+		prompt = DefaultDecodePrompt
+	}
+	if q := strings.TrimSpace(question); q != "" {
+		prompt += "\n\nThe question about it: " + q
+	}
+	return decodeImage(ctx, ep, *dec, prompt, f)
+}
+
 // decodeImage asks a vision model (OpenAI chat completions, as llama.cpp's
 // server and every openai-compatible provider speak it) to describe one
-// image.
-func decodeImage(ctx context.Context, ep providerEndpoint, model, prompt string, f opencode.PromptFile) (string, error) {
-	ctx, cancel := context.WithTimeout(ctx, decodeTimeout)
+// image, with dec's length cap, temperature and timeout.
+func decodeImage(ctx context.Context, ep providerEndpoint, dec database.ImageDecoder, prompt string, f opencode.PromptFile) (string, error) {
+	timeout := time.Duration(dec.TimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 5 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	body, _ := json.Marshal(map[string]any{
-		"model": model,
+	req := map[string]any{
+		"model": dec.ModelID,
 		"messages": []map[string]any{{
 			"role": "user",
 			"content": []map[string]any{
@@ -156,10 +178,19 @@ func decodeImage(ctx context.Context, ep providerEndpoint, model, prompt string,
 				{"type": "image_url", "image_url": map[string]string{"url": "data:" + f.Mime + ";base64," + f.Data}},
 			},
 		}},
-		"max_tokens":  1024,
-		"temperature": 0.2,
+		"temperature": dec.Temperature,
 		"stream":      false,
-	})
+	}
+	if dec.MaxTokens > 0 {
+		req["max_tokens"] = dec.MaxTokens
+	}
+	body, _ := json.Marshal(req)
+	return chatCompletion(ctx, ep, body)
+}
+
+// chatCompletion posts an OpenAI chat-completions body to ep and returns
+// the first choice's text.
+func chatCompletion(ctx context.Context, ep providerEndpoint, body []byte) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(ep.BaseURL, "/")+"/chat/completions", bytes.NewReader(body))
 	if err != nil {
 		return "", err
