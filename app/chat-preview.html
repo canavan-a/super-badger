@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Dev-only page (served by `vite`, not part of the production build): the
+     real chat screen against a fake server and socket, streaming a reply, so
+     the transcript can be looked at and screenshotted without a station.
+       /chat-preview.html?theme=dark&tps=100&demo
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>chat preview</title>
+    <style>
+      html, body, #root { height: 100%; margin: 0; }
+      #root { display: flex; flex-direction: column; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/preview/chatPreview.tsx"></script>
+  </body>
+</html>

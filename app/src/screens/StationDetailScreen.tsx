@@ -6,6 +6,8 @@ import {
   Image,
   Linking,
   Modal,
+  NativeScrollEvent,
+  NativeSyntheticEvent,
   Platform,
   Pressable,
   ScrollView,
@@ -14,6 +16,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Svg, {Defs, LinearGradient, Rect, Stop} from 'react-native-svg';
 
 import type {HeaderInfo} from '../App';
 import {
@@ -48,6 +51,14 @@ import {Theme, useTheme} from '../theme';
 import {QueuedMessage, useStationChat} from '../useStationChat';
 
 type Styles = ReturnType<typeof makeStyles>;
+
+// The transcript's typeface: the agent's text, your prompts, tools and code
+// are all monospace (the Console look, the TUI's cousin).
+const MONO = Platform.select({
+  android: 'monospace',
+  ios: 'Menlo',
+  default: 'ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace',
+});
 
 // The composer grows with its wrapped text up to COMPOSER_MAX_LINES, then
 // scrolls inside. Heights include the 1px border and vertical padding.
@@ -125,6 +136,7 @@ export function StationDetailScreen({
     hasMoreHistory,
     loadingOlder,
     loadOlder,
+    trimHistory,
     listKey,
     refreshUsage,
   } = useStationChat(stationId);
@@ -432,6 +444,7 @@ export function StationDetailScreen({
           hasMoreHistory={hasMoreHistory}
           loadingOlder={loadingOlder}
           onLoadOlder={loadOlder}
+          onTrim={trimHistory}
           styles={styles}
           theme={theme}
         />
@@ -499,7 +512,7 @@ export function StationDetailScreen({
             style={[styles.composerInput, {height: inputHeight}]}
             value={draft}
             onChangeText={setDraft}
-            placeholder="Prompt this station's session..."
+            placeholder="Prompt the station…"
             placeholderTextColor={theme.textMuted}
             // Grows with the wrapped text up to COMPOSER_MAX_LINES, then
             // scrolls inside (the web measures itself: see the layout effect
@@ -611,9 +624,10 @@ export function StationDetailScreen({
   );
 }
 
-// `inverted` FlatList is the usual chat-UI trick for "stick to bottom", but
-// react-native-web's inverted implementation is flaky (janky wheel-scroll
-// direction, unreliable auto-follow) — this instead renders in natural order
+// The web's list. `inverted` FlatList (InvertedChatList, used on native) is
+// the usual chat-UI trick for "stick to bottom", but react-native-web's
+// inverted implementation is flaky (janky wheel-scroll direction, unreliable
+// auto-follow) — this instead renders in natural order
 // and drives scrolling explicitly: `onContentSizeChange` fires whenever the
 // content's height changes, which — critically — includes a reply's text
 // growing in place as it streams in, not just new items being added to
@@ -622,25 +636,18 @@ export function StationDetailScreen({
 // incoming tokens; if they're already at/near the bottom, new data keeps
 // them pinned there, which is the actual "stay focused on what's arriving"
 // behavior wanted here.
-function ChatList({
+function LinearChatList({
   chat,
   queue,
   onRemoveQueued,
   hasMoreHistory,
   loadingOlder,
   onLoadOlder,
+  onTrim,
+  onLongPress,
   styles,
   theme,
-}: {
-  chat: ChatState;
-  queue: QueuedMessage[];
-  onRemoveQueued: (id: string) => void;
-  hasMoreHistory: boolean;
-  loadingOlder: boolean;
-  onLoadOlder: () => void;
-  styles: Styles;
-  theme: Theme;
-}): React.JSX.Element {
+}: ChatListProps & {onLongPress: (text: string) => void}): React.JSX.Element {
   const listRef = useRef<FlatList>(null);
   const isNearBottom = useRef(true);
   // scrollToEnd computes the target offset from FlatList's own internal
@@ -826,27 +833,32 @@ function ChatList({
     });
   };
 
-  // Long-press on a bubble opens its text in a sheet where it can be
-  // highlighted/copied. In-place `selectable` Text wasn't enough: each
-  // markdown paragraph is its own Text, and Android can't extend a
-  // selection across them.
-  const [selectionText, setSelectionText] = useState<string | null>(null);
+  // Back to the newest history page once a long chat has piled up, while
+  // idle at the bottom (see useTrimWhenIdle).
+  useTrimWhenIdle(chat.busy, allChatTurns.length, () => isNearBottom.current, onTrim);
 
   // A stable useCallback rather than a fresh closure every render — a fresh
   // renderItem gives each cell a new element identity every time, which
   // would defeat TurnView's React.memo and bring back a re-render of every
-  // mounted bubble on each flush tick.
+  // mounted turn on each flush tick. The label lookup reads the latest turns
+  // through a ref for the same reason.
+  const turnsRef = useRef(turns);
+  turnsRef.current = turns;
   const renderItem = useCallback(
-    ({item}: {item: Turn}) => (
-      <TurnView turn={item} onLongPress={setSelectionText} styles={styles} theme={theme} />
+    ({item, index}: {item: Turn; index: number}) => (
+      <TurnView
+        turn={item}
+        showLabel={item.role === 'assistant' && turnsRef.current[index - 1]?.role !== 'assistant'}
+        onLongPress={onLongPress}
+        styles={styles}
+        theme={theme}
+      />
     ),
-    [styles, theme],
+    [styles, theme, onLongPress],
   );
 
   return (
-    <View style={styles.chatContainer}>
-      {/* The same still constellation as the station list, behind the messages. */}
-      <PixelField />
+    <>
       <FlatList
         ref={listRef}
         style={styles.chat}
@@ -879,54 +891,7 @@ function ChatList({
         ListHeaderComponent={
           loadingOlder ? <ActivityIndicator style={styles.olderSpinner} size="small" color={theme.textMuted} /> : null
         }
-        ListFooterComponent={
-          queue.length > 0 ? (
-            <View style={styles.queueList}>
-              {queue.map(m => {
-                // Tap removes it from the queue — for every app on this
-                // station, since the queue lives on the server. Sent ones
-                // (opencode's already) and ones the server has taken to send
-                // can't be taken back.
-                const taken = m.sent || m.state === 'decoding' || m.state === 'sending';
-                const urls = m.imageUrls ?? [];
-                return (
-                  <Pressable
-                    key={m.id}
-                    style={styles.queuedItem}
-                    disabled={taken}
-                    onPress={() => onRemoveQueued(m.id)}
-                    accessibilityLabel={taken ? 'Message on its way to the agent' : 'Remove queued message'}>
-                    <View style={styles.queuedBadge}>
-                      <Text style={styles.queuedBadgeText}>
-                        {m.sent
-                          ? '⏳ Sent · waiting for the agent'
-                          : m.state === 'decoding'
-                            ? '🖼 Describing images…'
-                            : m.state === 'sending'
-                              ? '⏳ Sending…'
-                              : `${m.local ? '⏳ Waiting for connection' : '⏳ Queued'} · tap to remove`}
-                      </Text>
-                    </View>
-                    <View style={[styles.bubble, styles.bubbleYou, styles.bubbleQueued]}>
-                      {m.text ? <Text style={styles.youText}>{m.text}</Text> : null}
-                      {urls.length > 0 ? (
-                        <View style={styles.queuedThumbs}>
-                          {urls.map((u, i) => (
-                            <Image key={i} source={{uri: mediaURL(u)}} style={styles.queuedThumb} />
-                          ))}
-                        </View>
-                      ) : m.images ? (
-                        <Text style={styles.youText}>
-                          🖼 {m.images} image{m.images > 1 ? 's' : ''}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </Pressable>
-                );
-              })}
-            </View>
-          ) : null
-        }
+        ListFooterComponent={<QueueView queue={queue} onRemoveQueued={onRemoveQueued} styles={styles} />}
         // Only a handful of turns need to be mounted at once; keeping these
         // small is what makes virtualization actually pay off on a long
         // history instead of just being FlatList's defaults. Bumped to the
@@ -950,9 +915,256 @@ function ChatList({
       />
       {showJumpToBottom && (
         <Pressable style={styles.jumpToBottomButton} onPress={jumpToBottom}>
-          <Text style={styles.jumpToBottomText}>↓ Jump to bottom</Text>
+          <Text style={styles.jumpToBottomText}>↓ Latest</Text>
         </Pressable>
       )}
+    </>
+  );
+}
+
+// What both lists take (see ChatList).
+interface ChatListProps {
+  chat: ChatState;
+  queue: QueuedMessage[];
+  onRemoveQueued: (id: string) => void;
+  hasMoreHistory: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => void;
+  // Drops the transcript back to the newest history page (see
+  // useStationChat's trimHistory).
+  onTrim: () => void;
+  styles: Styles;
+  theme: Theme;
+}
+
+// Past this many turns in memory (history paged in while scrolling up, plus
+// everything that arrived live), the transcript goes back to the newest
+// history page as soon as the station is idle and you're at the bottom:
+// what was dropped comes back from the server if you scroll up again. Only
+// the open station's chat is ever held (each station's screen is remounted
+// per visit), so this bounds the whole app's chat memory.
+const MAX_TURNS_IN_MEMORY = 150;
+
+function useTrimWhenIdle(busy: boolean, turnCount: number, atBottom: () => boolean, onTrim: () => void) {
+  useEffect(() => {
+    if (busy || turnCount <= MAX_TURNS_IN_MEMORY) return;
+    // A beat later, so a reply that's only just finished has settled.
+    const timer = setTimeout(() => {
+      if (atBottom()) onTrim();
+    }, 1500);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- atBottom reads a ref
+  }, [busy, turnCount, onTrim]);
+}
+
+// The messages waiting to go to the agent, below the transcript.
+function QueueView({
+  queue,
+  onRemoveQueued,
+  styles,
+}: {
+  queue: QueuedMessage[];
+  onRemoveQueued: (id: string) => void;
+  styles: Styles;
+}): React.JSX.Element | null {
+  if (queue.length === 0) return null;
+  return (
+    <View style={styles.queueList}>
+      {queue.map(m => {
+        // Tap removes it from the queue — for every app on this station,
+        // since the queue lives on the server. Sent ones (opencode's already)
+        // and ones the server has taken to send can't be taken back.
+        const taken = m.sent || m.state === 'decoding' || m.state === 'sending';
+        const urls = m.imageUrls ?? [];
+        return (
+          <Pressable
+            key={m.id}
+            style={styles.queuedItem}
+            disabled={taken}
+            onPress={() => onRemoveQueued(m.id)}
+            accessibilityLabel={taken ? 'Message on its way to the agent' : 'Remove queued message'}>
+            <View style={styles.queuedBadge}>
+              <Text style={styles.queuedBadgeText}>
+                {m.sent
+                  ? '⏳ Sent · waiting for the agent'
+                  : m.state === 'decoding'
+                    ? '🖼 Describing images…'
+                    : m.state === 'sending'
+                      ? '⏳ Sending…'
+                      : `${m.local ? '⏳ Waiting for connection' : '⏳ Queued'} · tap to remove`}
+              </Text>
+            </View>
+            <View style={[styles.bubble, styles.bubbleYou, styles.bubbleQueued]}>
+              {m.text ? (
+                <Text style={styles.youText}>
+                  <Text style={styles.promptMark}>{'› '}</Text>
+                  {m.text}
+                </Text>
+              ) : null}
+              {urls.length > 0 ? (
+                <View style={styles.queuedThumbs}>
+                  {urls.map((u, i) => (
+                    <Image key={i} source={{uri: mediaURL(u)}} style={styles.queuedThumb} />
+                  ))}
+                </View>
+              ) : m.images ? (
+                <Text style={styles.youText}>
+                  🖼 {m.images} image{m.images > 1 ? 's' : ''}
+                </Text>
+              ) : null}
+            </View>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+// The native list: `inverted`, so the newest turn is item 0 and sits at
+// scroll offset 0, the bottom of the screen. That is what keeps it steady:
+// - At the bottom, a streaming reply grows from offset 0 and stays in view
+//   with no scrolling at all — nothing chases the content, so nothing jumps
+//   or flashes (the natural-order list had to scrollToOffset after every
+//   size change, a frame behind).
+// - Scrolled up, maintainVisibleContentPosition keeps what you're reading
+//   in place while the reply below it grows; a new turn arriving while
+//   you're within autoscrollToTopThreshold of the bottom brings you along.
+// - Older history is appended at the far end (the top of the screen), which
+//   doesn't move anything on screen, so it pages in with plain onEndReached.
+function InvertedChatList({
+  chat,
+  queue,
+  onRemoveQueued,
+  hasMoreHistory,
+  loadingOlder,
+  onLoadOlder,
+  onTrim,
+  onLongPress,
+  styles,
+  theme,
+}: ChatListProps & {onLongPress: (text: string) => void}): React.JSX.Element {
+  const listRef = useRef<FlatList<Turn>>(null);
+  const turns = allTurns(chat);
+  const data = useMemo(() => turns.slice().reverse(), [turns]);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+
+  const offset = useRef(0);
+  const [showJump, setShowJump] = useState(false);
+  const showJumpRef = useRef(false);
+  const handleScroll = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const {contentOffset, layoutMeasurement} = e.nativeEvent;
+    offset.current = contentOffset.y;
+    // State only on crossings, not every tick.
+    const far = contentOffset.y > layoutMeasurement.height * 0.75;
+    if (far !== showJumpRef.current) {
+      showJumpRef.current = far;
+      setShowJump(far);
+    }
+  }, []);
+
+  useTrimWhenIdle(chat.busy, turns.length, () => offset.current < 48, onTrim);
+
+  const onEndReached = useCallback(() => {
+    if (hasMoreHistory && !loadingOlder) onLoadOlder();
+  }, [hasMoreHistory, loadingOlder, onLoadOlder]);
+
+  // Stable across flushes (the label lookup reads the latest data through a
+  // ref), so TurnView's memo skips every turn that didn't change.
+  const renderItem = useCallback(
+    ({item, index}: {item: Turn; index: number}) => (
+      <TurnView
+        turn={item}
+        showLabel={item.role === 'assistant' && dataRef.current[index + 1]?.role !== 'assistant'}
+        onLongPress={onLongPress}
+        styles={styles}
+        theme={theme}
+      />
+    ),
+    [styles, theme, onLongPress],
+  );
+
+  return (
+    <>
+      <FlatList
+        ref={listRef}
+        style={styles.chat}
+        inverted
+        data={data}
+        keyExtractor={turn => turn.messageID}
+        renderItem={renderItem}
+        contentContainerStyle={styles.chatContentInverted}
+        onScroll={handleScroll}
+        scrollEventThrottle={32}
+        maintainVisibleContentPosition={{minIndexForVisible: 0, autoscrollToTopThreshold: 80}}
+        onEndReached={onEndReached}
+        onEndReachedThreshold={1.5}
+        keyboardShouldPersistTaps="handled"
+        // Inverted: the header sits at the bottom (the queue, after the
+        // newest turn) and the footer at the top (older history loading).
+        ListHeaderComponent={<QueueView queue={queue} onRemoveQueued={onRemoveQueued} styles={styles} />}
+        ListFooterComponent={
+          loadingOlder ? <ActivityIndicator style={styles.olderSpinner} size="small" color={theme.textMuted} /> : null
+        }
+        initialNumToRender={10}
+        maxToRenderPerBatch={6}
+        windowSize={9}
+        updateCellsBatchingPeriod={50}
+        // Clipping subviews makes cells blink in and out at the edges while
+        // a reply streams; the mounted window is small enough without it.
+        removeClippedSubviews={false}
+      />
+      {showJump && (
+        <Pressable
+          style={styles.jumpToBottomButton}
+          onPress={() => listRef.current?.scrollToOffset({offset: 0, animated: true})}>
+          <Text style={styles.jumpToBottomText}>↓ Latest</Text>
+        </Pressable>
+      )}
+    </>
+  );
+}
+
+// A soft fade over one edge of the transcript, so text dissolves into the
+// header above and the composer below instead of being cut off.
+function EdgeFade({edge, color, height}: {edge: 'top' | 'bottom'; color: string; height: number}): React.JSX.Element {
+  const id = `fade-${edge}`;
+  return (
+    <View pointerEvents="none" style={[edge === 'top' ? fadeStyles.top : fadeStyles.bottom, {height}]}>
+      <Svg width="100%" height="100%">
+        <Defs>
+          <LinearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor={color} stopOpacity={edge === 'top' ? 1 : 0} />
+            <Stop offset="1" stopColor={color} stopOpacity={edge === 'top' ? 0 : 1} />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+      </Svg>
+    </View>
+  );
+}
+
+const fadeStyles = StyleSheet.create({
+  top: {position: 'absolute', top: 0, left: 0, right: 0},
+  bottom: {position: 'absolute', bottom: 0, left: 0, right: 0},
+});
+
+// The transcript: the station-list constellation behind it, the list for
+// the platform, edge fades, and the long-press text sheet.
+function ChatList(props: ChatListProps): React.JSX.Element {
+  const {styles, theme} = props;
+  // Long-press on a turn opens its text in a sheet where it can be
+  // highlighted/copied. In-place `selectable` Text wasn't enough: each
+  // markdown paragraph is its own Text, and Android can't extend a
+  // selection across them.
+  const [selectionText, setSelectionText] = useState<string | null>(null);
+  const List = Platform.OS === 'web' ? LinearChatList : InvertedChatList;
+  return (
+    <View style={styles.chatContainer}>
+      <PixelField />
+      <List {...props} onLongPress={setSelectionText} />
+      <EdgeFade edge="top" color={theme.bg} height={18} />
+      <EdgeFade edge="bottom" color={theme.bg} height={22} />
       <Modal
         visible={selectionText !== null}
         transparent
@@ -1143,11 +1355,14 @@ function isThinking(turn: Turn): boolean {
 // reference is a reliable "did this one actually change" signal.
 const TurnView = React.memo(function TurnView({
   turn,
+  showLabel,
   onLongPress,
   styles,
   theme,
 }: {
   turn: Turn;
+  // The "◆ badger" label: on the first of a run of agent turns.
+  showLabel: boolean;
   onLongPress: (text: string) => void;
   styles: Styles;
   theme: Theme;
@@ -1195,7 +1410,10 @@ const TurnView = React.memo(function TurnView({
               key={id}
               style={[styles.bubble, styles.bubbleYou]}
               onLongPress={() => onLongPress(part.text)}>
-              <Text style={styles.youText}>{part.text}</Text>
+              <Text style={styles.youText}>
+                <Text style={styles.promptMark}>{'› '}</Text>
+                {part.text}
+              </Text>
             </Pressable>
           ) : null;
         })}
@@ -1218,10 +1436,21 @@ const TurnView = React.memo(function TurnView({
       </View>
     );
   }
+  // The agent's reply sits straight on the background, no bubble. While it
+  // streams, the text part it's writing ends in a cursor.
+  const cursorPart = turn.done ? null : streamingTextPart(turn);
   return (
-    <Pressable style={[styles.bubble, styles.bubbleAssistant]} onLongPress={handleLongPress}>
+    <Pressable style={styles.agentTurn} onLongPress={handleLongPress}>
+      {showLabel && <Text style={styles.agentLabel}>◆ badger</Text>}
       {turn.partOrder.map(id => (
-        <PartView key={id} part={turn.parts[id]} styles={styles} theme={theme} />
+        <PartView
+          key={id}
+          part={turn.parts[id]}
+          turnDone={turn.done}
+          cursor={id === cursorPart}
+          styles={styles}
+          theme={theme}
+        />
       ))}
       {/* Sits on its own line at the tail of the bubble, but only while the
           model is thinking — not while it streams its answer or a tool runs,
@@ -1230,6 +1459,38 @@ const TurnView = React.memo(function TurnView({
     </Pressable>
   );
 });
+
+// The id of the text part a live turn is writing: its last part, if that's
+// text (not reasoning or a tool call).
+function streamingTextPart(turn: Turn): string | null {
+  for (let i = turn.partOrder.length - 1; i >= 0; i--) {
+    const part = turn.parts[turn.partOrder[i]];
+    if (!part || part.kind === 'step-finish') continue;
+    return part.kind === 'text' ? part.id : null;
+  }
+  return null;
+}
+
+// The model's thinking: shown as it streams, then folded to one line once
+// the turn is done (tap to unfold).
+function ReasoningView({text, live, styles}: {text: string; live: boolean; styles: Styles}): React.JSX.Element {
+  const [open, setOpen] = useState(false);
+  const shown = live || open;
+  return (
+    <Pressable
+      style={styles.reasoningBox}
+      onPress={() => setOpen(o => !o)}
+      disabled={live}
+      accessibilityLabel={shown ? 'Hide the thinking' : 'Show the thinking'}>
+      <Text style={styles.reasoningLabel}>
+        {live ? '▾ thinking' : open ? '▾ thought' : '▸ thought'}
+      </Text>
+      <Text style={styles.reasoningText} numberOfLines={shown ? undefined : 1}>
+        {text}
+      </Text>
+    </Pressable>
+  );
+}
 
 // What an image decode model saw in the image above it — the text the
 // station's model got in its place. Collapsed to one line until tapped.
@@ -1252,25 +1513,25 @@ function DecodedNote({text, name, styles}: {text: string; name?: string; styles:
 
 const PartView = React.memo(function PartView({
   part,
+  turnDone,
+  cursor,
   styles,
   theme,
 }: {
   part: Part;
+  turnDone: boolean;
+  // Ends the text in a cursor: it's the part still streaming in.
+  cursor: boolean;
   styles: Styles;
   theme: Theme;
 }): React.JSX.Element | null {
   switch (part.kind) {
     case 'reasoning':
       if (!part.text) return null;
-      return (
-        <View style={styles.reasoningBox}>
-          <Text style={styles.reasoningLabel}>Thinking</Text>
-          <Text style={styles.reasoningText}>{part.text}</Text>
-        </View>
-      );
+      return <ReasoningView text={part.text} live={!turnDone} styles={styles} />;
     case 'text':
       if (!part.text) return null;
-      return <MarkdownText text={part.text} styles={styles} theme={theme} />;
+      return <MarkdownText text={part.text} cursor={cursor} styles={styles} theme={theme} />;
     case 'tool':
       return <ToolPartView part={part} styles={styles} />;
     case 'file':
@@ -1335,7 +1596,17 @@ const InlineRuns = React.memo(function InlineRuns({
 // token-colored syntax highlighting (monospace, horizontally scrollable so
 // long lines don't force-wrap or blow out the bubble width) — replaces what
 // used to be a literal wall of backticks and markdown source characters.
-function MarkdownText({text, styles, theme}: {text: string; styles: Styles; theme: Theme}): React.JSX.Element {
+function MarkdownText({
+  text,
+  cursor,
+  styles,
+  theme,
+}: {
+  text: string;
+  cursor?: boolean;
+  styles: Styles;
+  theme: Theme;
+}): React.JSX.Element {
   // Memoized on `text`: during active streaming this still reparses on
   // every flush tick (the text itself changes), but it skips redoing the
   // full heading/list/code-block/table scan for every *other*, already-
@@ -1344,6 +1615,10 @@ function MarkdownText({text, styles, theme}: {text: string; styles: Styles; them
   // since their text hasn't changed.
   const segments = useMemo(() => parseMarkdown(text), [text]);
   const codeTokenStyles = useMemo(() => codeTokenStyleMap(theme), [theme]);
+  // The streaming cursor rides on the end of the last line of text (not
+  // after a code block or table, which have their own frames).
+  const last = segments.length - 1;
+  const tail = (i: number) => (cursor && i === last ? <Text style={styles.cursor}>▋</Text> : null);
   return (
     <>
       {segments.map((seg, i) => {
@@ -1355,15 +1630,18 @@ function MarkdownText({text, styles, theme}: {text: string; styles: Styles; them
           case 'heading':
             return (
               <Text key={i} style={[styles.assistantText, styles.heading, HEADING_STYLES[seg.level] ?? null]}>
+                <Text style={styles.headingMark}>{'#'.repeat(seg.level)} </Text>
                 <InlineRuns runs={seg.runs} styles={styles} />
+                {tail(i)}
               </Text>
             );
           case 'list-item':
             return (
               <View key={i} style={styles.listItemRow}>
-                <Text style={styles.listBullet}>{seg.ordered ? '•' : '–'}</Text>
-                <Text style={styles.assistantText}>
+                <Text style={styles.listBullet}>{seg.ordered ? '•' : '-'}</Text>
+                <Text style={[styles.assistantText, styles.listItemText]}>
                   <InlineRuns runs={seg.runs} styles={styles} />
+                  {tail(i)}
                 </Text>
               </View>
             );
@@ -1372,6 +1650,7 @@ function MarkdownText({text, styles, theme}: {text: string; styles: Styles; them
             return (
               <Text key={i} style={styles.assistantText}>
                 <InlineRuns runs={seg.runs} styles={styles} />
+                {tail(i)}
               </Text>
             );
         }
@@ -1524,10 +1803,12 @@ function codeTokenStyleMap(theme: Theme): Record<string, object> {
   };
 }
 
+// Monospace headings stay close to the body size; the "## " mark and the
+// accent color carry them.
 const HEADING_STYLES: Record<number, object> = {
-  1: {fontSize: 18, fontWeight: '800'},
-  2: {fontSize: 16, fontWeight: '800'},
-  3: {fontSize: 14, fontWeight: '700'},
+  1: {fontSize: 15, fontWeight: '800'},
+  2: {fontSize: 14, fontWeight: '700'},
+  3: {fontSize: 13, fontWeight: '700'},
 };
 
 // Long unbroken lines (a path, a URL, single-line output with no spaces)
@@ -1558,12 +1839,13 @@ function formatToolInput(input: unknown): string | null {
 
 function ToolPartView({part, styles}: {part: Extract<Part, {kind: 'tool'}>; styles: Styles}): React.JSX.Element {
   const [expanded, setExpanded] = useState(false);
-  const badgeStyle =
+  // A terminal-style status glyph: done, failed, or still going.
+  const [glyph, statusStyle] =
     part.status === 'completed'
-      ? styles.toolBadgeOk
+      ? ['✓', styles.toolStatusOk]
       : part.status === 'error'
-      ? styles.toolBadgeError
-      : styles.toolBadgePending;
+        ? ['✗', styles.toolStatusError]
+        : ['…', styles.toolStatusPending];
 
   const inputText = part.status === 'pending' || part.status === 'running' ? formatToolInput(part.input) : null;
 
@@ -1579,8 +1861,11 @@ function ToolPartView({part, styles}: {part: Extract<Part, {kind: 'tool'}>; styl
   return (
     <View style={styles.toolBox}>
       <Pressable style={styles.toolHeader} onPress={() => setExpanded(e => !e)}>
-        <Text style={[styles.toolBadge, badgeStyle]}>{part.status}</Text>
+        <Text style={[styles.toolStatus, statusStyle]} accessibilityLabel={part.status}>
+          {glyph}
+        </Text>
         <Text style={styles.toolName} numberOfLines={expanded ? undefined : 1}>
+          <Text style={styles.promptMark}>{'$ '}</Text>
           {part.title || part.tool}
         </Text>
       </Pressable>
@@ -1697,7 +1982,7 @@ function makeStyles(theme: Theme) {
       color: theme.textMuted,
       marginTop: 2,
       paddingHorizontal: 16,
-      fontFamily: 'monospace',
+      fontFamily: MONO,
     },
     unreachableHint: {
       fontSize: 12,
@@ -1755,13 +2040,13 @@ function makeStyles(theme: Theme) {
     permissionTitle: {
       fontSize: 13,
       fontWeight: '700',
-      fontFamily: 'monospace',
+      fontFamily: MONO,
       color: theme.text,
     },
     permissionPatterns: {
       fontSize: 12,
       color: theme.textMuted,
-      fontFamily: 'monospace',
+      fontFamily: MONO,
       marginTop: 4,
     },
     permissionActions: {
@@ -1832,14 +2117,16 @@ function makeStyles(theme: Theme) {
     },
     jumpToBottomButton: {
       position: 'absolute',
-      bottom: 12,
+      bottom: 14,
       alignSelf: 'center',
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: 14,
-      paddingVertical: 8,
-      borderRadius: 999,
-      backgroundColor: theme.primary,
+      paddingVertical: 7,
+      borderRadius: 6,
+      borderWidth: 1,
+      borderColor: theme.border,
+      backgroundColor: theme.surface,
       shadowColor: '#000',
       shadowOpacity: 0.2,
       shadowRadius: 4,
@@ -1847,34 +2134,44 @@ function makeStyles(theme: Theme) {
       elevation: 4,
     },
     jumpToBottomText: {
-      color: theme.primaryText,
-      fontSize: 13,
-      fontWeight: '700',
+      color: theme.text,
+      fontFamily: MONO,
+      fontSize: 12,
+      fontWeight: '600',
     },
     olderSpinner: {
       paddingVertical: 8,
     },
     chatContent: {
       padding: 16,
-      // Generous breathing room below the last bubble specifically — a reply
-      // still streaming in otherwise sits flush against (or under) the
-      // composer, so newly-arriving text at the very bottom reads as cut off
-      // right as it appears. This needs to be large (not just a few px):
-      // auto-scroll only fires on content-size change, so there's always a
-      // brief window where the freshest token is right at the viewport edge —
-      // a big fixed buffer keeps that edge comfortably below the fold instead
-      // of exactly at it.
+      // The web's list: room below the last turn, since it follows the
+      // bottom by scrolling after each size change (a frame behind).
       paddingBottom: 120,
-      gap: 10,
+      gap: 16,
+    },
+    // Inverted (native): paddingTop is the gap above the composer, at the
+    // bottom of the screen; paddingBottom the one at the top.
+    chatContentInverted: {
+      paddingHorizontal: 16,
+      paddingTop: 26,
+      paddingBottom: 22,
+      gap: 16,
     },
     bubble: {
       maxWidth: '85%',
-      borderRadius: 10,
-      padding: 10,
+      borderRadius: 6,
+      paddingVertical: 7,
+      paddingHorizontal: 11,
     },
+    // Your messages: an outlined prompt in the theme's accent.
     bubbleYou: {
       alignSelf: 'flex-end',
-      backgroundColor: theme.bubbleUser,
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: theme.primary,
+    },
+    promptMark: {
+      color: theme.primary,
     },
     // Dashed border (not just opacity) so this reads as "hasn't been sent
     // yet" rather than "older/faded text" — dimming alone looked too close
@@ -1931,25 +2228,42 @@ function makeStyles(theme: Theme) {
     },
     decodedText: {
       fontSize: 12,
-      color: theme.bubbleAssistantText,
+      fontFamily: MONO,
+      color: theme.textMuted,
     },
+    // Notices and other agent-side items: no bubble either.
     bubbleAssistant: {
       alignSelf: 'flex-start',
-      // Wider than the shared 85% cap (still shy of 100% so it doesn't
-      // touch the screen edge) — the assistant's replies are the content
-      // being read, so they benefit from the extra width more than the
-      // user's own short prompts do.
-      maxWidth: '95%',
-      backgroundColor: theme.bubbleAssistant,
+      maxWidth: '100%',
+      paddingHorizontal: 0,
+      backgroundColor: 'transparent',
       gap: 6,
     },
+    // The agent's reply, straight on the background.
+    agentTurn: {
+      alignSelf: 'stretch',
+      gap: 6,
+    },
+    agentLabel: {
+      fontFamily: MONO,
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.primary,
+    },
     youText: {
+      fontFamily: MONO,
       fontSize: 13,
-      color: theme.bubbleUserText,
+      lineHeight: 20,
+      color: theme.text,
     },
     assistantText: {
+      fontFamily: MONO,
       fontSize: 13,
-      color: theme.bubbleAssistantText,
+      lineHeight: 20,
+      color: theme.text,
+    },
+    cursor: {
+      color: theme.primary,
     },
     boldText: {
       fontWeight: '700',
@@ -1962,21 +2276,33 @@ function makeStyles(theme: Theme) {
       textDecorationLine: 'underline',
     },
     heading: {
-      marginTop: 2,
+      marginTop: 6,
       marginBottom: 2,
+      color: theme.primary,
+    },
+    headingMark: {
+      color: theme.textMuted,
+      fontWeight: '400',
     },
     listItemRow: {
       flexDirection: 'row',
-      gap: 6,
+      gap: 8,
       paddingLeft: 2,
     },
+    listItemText: {
+      flex: 1,
+      minWidth: 0,
+    },
     listBullet: {
+      fontFamily: MONO,
       fontSize: 13,
-      color: theme.bubbleAssistantText,
+      lineHeight: 20,
+      color: theme.textMuted,
     },
     inlineCode: {
-      fontFamily: 'monospace',
+      fontFamily: MONO,
       backgroundColor: theme.inlineCodeBg,
+      color: theme.primary,
       fontSize: 12,
     },
     codeBlock: {
@@ -2010,7 +2336,7 @@ function makeStyles(theme: Theme) {
       color: theme.textMuted,
     },
     codeText: {
-      fontFamily: 'monospace',
+      fontFamily: MONO,
       fontSize: 12,
       lineHeight: 16,
       color: theme.codeText,
@@ -2064,25 +2390,26 @@ function makeStyles(theme: Theme) {
       borderRightWidth: 0,
     },
     tableText: {
-      fontSize: 13,
-      color: theme.bubbleAssistantText,
+      fontFamily: MONO,
+      fontSize: 12,
+      color: theme.text,
     },
     reasoningBox: {
       borderLeftWidth: 2,
       borderLeftColor: theme.border,
-      paddingLeft: 8,
+      paddingLeft: 10,
     },
     reasoningLabel: {
-      fontSize: 10,
-      fontWeight: '700',
+      fontFamily: MONO,
+      fontSize: 11,
       color: theme.textMuted,
-      textTransform: 'uppercase',
       marginBottom: 2,
     },
     reasoningText: {
+      fontFamily: MONO,
       fontSize: 12,
+      lineHeight: 18,
       color: theme.textMuted,
-      fontStyle: 'italic',
     },
     chip: {
       fontSize: 12,
@@ -2098,14 +2425,27 @@ function makeStyles(theme: Theme) {
       color: theme.textMuted,
       fontStyle: 'italic',
     },
+    // A tool call reads like a terminal line ("✓ $ bash ls -la"), its input
+    // and output indented under a rule.
     toolBox: {
-      borderWidth: 1,
-      borderColor: theme.border,
-      borderRadius: 6,
-      padding: 8,
-      backgroundColor: theme.surface,
+      paddingVertical: 2,
       minWidth: 0,
       alignSelf: 'stretch',
+    },
+    toolStatus: {
+      fontFamily: MONO,
+      fontSize: 12,
+      width: 14,
+      textAlign: 'center',
+    },
+    toolStatusOk: {
+      color: theme.success,
+    },
+    toolStatusError: {
+      color: theme.danger,
+    },
+    toolStatusPending: {
+      color: theme.textMuted,
     },
     toolHeader: {
       flexDirection: 'row',
@@ -2113,38 +2453,21 @@ function makeStyles(theme: Theme) {
       gap: 6,
       minWidth: 0,
     },
-    toolBadge: {
-      fontSize: 10,
-      fontWeight: '700',
-      textTransform: 'uppercase',
-      paddingHorizontal: 6,
-      paddingVertical: 2,
-      borderRadius: 4,
-      overflow: 'hidden',
-    },
-    toolBadgePending: {
-      backgroundColor: theme.surfaceAlt,
-      color: theme.textMuted,
-    },
-    toolBadgeOk: {
-      backgroundColor: theme.surfaceAlt,
-      color: theme.success,
-    },
-    toolBadgeError: {
-      backgroundColor: theme.dangerBg,
-      color: theme.danger,
-    },
     toolName: {
       flex: 1,
       minWidth: 0,
       fontSize: 12,
       fontWeight: '600',
-      fontFamily: 'monospace',
+      fontFamily: MONO,
       color: theme.text,
     },
     toolOutput: {
+      borderLeftWidth: 1,
+      borderLeftColor: theme.border,
+      paddingLeft: 8,
+      marginLeft: 6,
       fontSize: 11,
-      fontFamily: 'monospace',
+      fontFamily: MONO,
       color: theme.textMuted,
       marginTop: 4,
       flexShrink: 1,
@@ -2156,8 +2479,12 @@ function makeStyles(theme: Theme) {
       wordBreak: 'break-all',
     },
     toolError: {
+      borderLeftWidth: 1,
+      borderLeftColor: theme.danger,
+      paddingLeft: 8,
+      marginLeft: 6,
       fontSize: 11,
-      fontFamily: 'monospace',
+      fontFamily: MONO,
       color: theme.danger,
       marginTop: 4,
       flexShrink: 1,
@@ -2168,8 +2495,12 @@ function makeStyles(theme: Theme) {
     // while pending/running so there's something to look at besides the bare
     // tool name (e.g. the actual bash command about to run).
     toolInputText: {
+      borderLeftWidth: 1,
+      borderLeftColor: theme.border,
+      paddingLeft: 8,
+      marginLeft: 6,
       fontSize: 11,
-      fontFamily: 'monospace',
+      fontFamily: MONO,
       color: theme.text,
       marginTop: 4,
       flexShrink: 1,
@@ -2197,6 +2528,7 @@ function makeStyles(theme: Theme) {
       gap: 8,
     },
     composerInput: {
+      fontFamily: MONO,
       flex: 1,
       borderWidth: 1,
       borderColor: theme.border,

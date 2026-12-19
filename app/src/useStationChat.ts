@@ -244,6 +244,18 @@ export function useStationChat(stationId: number) {
       });
   }, [stationId]);
 
+  // Drops everything but the newest history page (and what arrived live
+  // since), like a reconnect does: the chat list calls it once a long chat
+  // has piled up in memory while idle at the bottom. Older pages come back
+  // through loadOlder if you scroll up again.
+  // Only called while idle, so every turn is stored by then: a transcript
+  // that's all live (`fresh`, which a rebuild would keep whole) is let go
+  // of too.
+  const trimHistory = useCallback(() => {
+    setState(prev => (prev.fresh ? {...prev, fresh: false} : prev));
+    resync(false);
+  }, [resync]);
+
   // Set by the socket effect below; tears down the current socket and opens a
   // fresh one right away (no 2s retry wait).
   const reconnectNowRef = useRef<() => void>(() => {});
@@ -526,6 +538,7 @@ export function useStationChat(stationId: number) {
     hasMoreHistory,
     loadingOlder,
     loadOlder,
+    trimHistory,
     listKey,
   };
 }
