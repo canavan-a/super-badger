@@ -28,6 +28,7 @@ import {
   ImageDecoder,
   listDecoders,
   listProviders,
+  mediaURL,
   modelAcceptsImages,
   resetStation,
   Station,
@@ -873,33 +874,48 @@ function ChatList({
         ListFooterComponent={
           queue.length > 0 ? (
             <View style={styles.queueList}>
-              {queue.map(m => (
+              {queue.map(m => {
                 // Tap removes it from the queue — for every app on this
                 // station, since the queue lives on the server. Sent ones
-                // are opencode's already and can't be taken back.
-                <Pressable
-                  key={m.id}
-                  style={styles.queuedItem}
-                  disabled={m.sent}
-                  onPress={() => onRemoveQueued(m.id)}
-                  accessibilityLabel={m.sent ? 'Sent message waiting for the agent' : 'Remove queued message'}>
-                  <View style={styles.queuedBadge}>
-                    <Text style={styles.queuedBadgeText}>
-                      {m.sent
-                        ? '⏳ Sent · waiting for the agent'
-                        : `${m.local ? '⏳ Waiting for connection' : '⏳ Queued'} · tap to remove`}
-                    </Text>
-                  </View>
-                  <View style={[styles.bubble, styles.bubbleYou, styles.bubbleQueued]}>
-                    {m.text ? <Text style={styles.youText}>{m.text}</Text> : null}
-                    {m.images ? (
-                      <Text style={styles.youText}>
-                        🖼 {m.images} image{m.images > 1 ? 's' : ''}
+                // (opencode's already) and ones the server has taken to send
+                // can't be taken back.
+                const taken = m.sent || m.state === 'decoding' || m.state === 'sending';
+                const urls = m.imageUrls ?? [];
+                return (
+                  <Pressable
+                    key={m.id}
+                    style={styles.queuedItem}
+                    disabled={taken}
+                    onPress={() => onRemoveQueued(m.id)}
+                    accessibilityLabel={taken ? 'Message on its way to the agent' : 'Remove queued message'}>
+                    <View style={styles.queuedBadge}>
+                      <Text style={styles.queuedBadgeText}>
+                        {m.sent
+                          ? '⏳ Sent · waiting for the agent'
+                          : m.state === 'decoding'
+                            ? '🖼 Describing images…'
+                            : m.state === 'sending'
+                              ? '⏳ Sending…'
+                              : `${m.local ? '⏳ Waiting for connection' : '⏳ Queued'} · tap to remove`}
                       </Text>
-                    ) : null}
-                  </View>
-                </Pressable>
-              ))}
+                    </View>
+                    <View style={[styles.bubble, styles.bubbleYou, styles.bubbleQueued]}>
+                      {m.text ? <Text style={styles.youText}>{m.text}</Text> : null}
+                      {urls.length > 0 ? (
+                        <View style={styles.queuedThumbs}>
+                          {urls.map((u, i) => (
+                            <Image key={i} source={{uri: mediaURL(u)}} style={styles.queuedThumb} />
+                          ))}
+                        </View>
+                      ) : m.images ? (
+                        <Text style={styles.youText}>
+                          🖼 {m.images} image{m.images > 1 ? 's' : ''}
+                        </Text>
+                      ) : null}
+                    </View>
+                  </Pressable>
+                );
+              })}
             </View>
           ) : null
         }
@@ -1854,6 +1870,18 @@ function makeStyles(theme: Theme) {
       borderWidth: 1,
       borderStyle: 'dashed',
       borderColor: theme.textMuted,
+    },
+    queuedThumbs: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+      marginTop: 4,
+    },
+    queuedThumb: {
+      width: 72,
+      height: 72,
+      borderRadius: 6,
+      backgroundColor: theme.surfaceAlt,
     },
     queueList: {
       gap: 4,

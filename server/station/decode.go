@@ -80,6 +80,12 @@ func (s *Service) checkImages(ctx context.Context, st database.Station) error {
 // files attached as they are when st's model takes images, else each one
 // described by st's decoder.
 func (s *Service) preparePrompt(ctx context.Context, st database.Station, text string, files []opencode.PromptFile) (opencode.PromptInput, error) {
+	return s.preparePromptReporting(ctx, st, text, files, nil)
+}
+
+// preparePromptReporting is preparePrompt, calling decoding (when not nil)
+// just before the decoder is asked: the images are about to take a while.
+func (s *Service) preparePromptReporting(ctx context.Context, st database.Station, text string, files []opencode.PromptFile, decoding func()) (opencode.PromptInput, error) {
 	if len(files) == 0 {
 		return opencode.PromptInput{Text: text}, nil
 	}
@@ -93,6 +99,9 @@ func (s *Service) preparePrompt(ctx context.Context, st database.Station, text s
 	dec, ep, err := s.decoderFor(ctx, st)
 	if err != nil {
 		return opencode.PromptInput{}, err
+	}
+	if decoding != nil {
+		decoding()
 	}
 	// The model can ask the decoder more about an image when the
 	// decode_image tool is on.

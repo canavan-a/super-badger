@@ -114,3 +114,38 @@ func TestImagesAreDecodedForATextModel(t *testing.T) {
 		t.Fatalf("after delete: decoder %+v, station binding %v", got, st.ImageDecoderID)
 	}
 }
+
+// A message whose images are being described stays in the queue snapshot
+// (state "decoding", with its images) instead of vanishing until it's sent.
+func TestQueueShowsMessageWhileDecoding(t *testing.T) {
+	svc, fake, id := newTestService(t)
+	release := make(chan struct{})
+	asked := make(chan struct{}, 1)
+	dec := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked <- struct{}{}
+		<-release
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"A cat."}}]}`))
+	}))
+	t.Cleanup(dec.Close)
+	fake.set(func(f *fakeOpencode) {
+		f.providers = []map[string]any{{"id": "vis", "settings": map[string]any{"baseURL": dec.URL + "/v1"}}}
+	})
+	_ = database.CreateImageDecoder(svc.db, &database.ImageDecoder{Name: "VL", ProviderID: "vis", ModelID: "vl"})
+
+	if err := svc.EnqueueFiles(id, "what is it?", testImage); err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	q, err := svc.Queue(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q.Items) != 1 || q.Items[0].State != "decoding" || q.Items[0].Text != "what is it?" ||
+		len(q.Items[0].ImageURLs) != 1 || !strings.HasPrefix(q.Items[0].ImageURLs[0], "/media/") {
+		close(release)
+		t.Fatalf("queue while decoding = %+v", q.Items)
+	}
+	close(release)
+	waitFor(t, "prompt", func() bool { return len(fake.sent()) == 1 })
+	waitFor(t, "empty queue", func() bool { q, _ := svc.Queue(id); return len(q.Items) == 0 })
+}

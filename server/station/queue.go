@@ -27,8 +27,35 @@ import (
 // QueueMsg is the snapshot pushed to a station's subscribers on every queue
 // change (see SubscribeStation) — sent as-is over the station WebSocket.
 type QueueMsg struct {
-	Type  string                   `json:"type"` // always "queue"
-	Items []database.QueuedMessage `json:"items"`
+	Type  string      `json:"type"` // always "queue"
+	Items []QueueItem `json:"items"`
+}
+
+// QueueItem is one waiting message as clients see it. State: "queued"
+// (still removable), or, once the server has taken it to send, "decoding"
+// (its images are being described by the image decode model, which can
+// take a while) or "sending".
+type QueueItem struct {
+	ID        uint     `json:"id"`
+	Text      string   `json:"text"`
+	Images    int      `json:"images,omitempty"`
+	ImageURLs []string `json:"image_urls,omitempty"`
+	State     string   `json:"state"`
+}
+
+func queueItem(m database.QueuedMessage, state string) QueueItem {
+	it := QueueItem{ID: m.ID, Text: m.Text, Images: m.Images, State: state}
+	if m.Files != "" {
+		var files []opencode.PromptFile
+		if json.Unmarshal([]byte(m.Files), &files) == nil {
+			for _, f := range files {
+				if opencode.IsImageMime(f.Mime) {
+					it.ImageURLs = append(it.ImageURLs, opencode.InlineImageURL(f.Mime, f.Data))
+				}
+			}
+		}
+	}
+	return it
 }
 
 // SessionChanged is published (not forwarded to clients) when sending the
@@ -44,10 +71,29 @@ type queueState struct {
 	locks sync.Map // station id -> *sync.Mutex
 	mu    sync.Mutex
 	subs  map[uint]map[chan any]struct{}
+	// taken: messages drain has taken off the queue and not sent yet, shown
+	// ahead of the queue so they don't vanish while their images are decoded.
+	taken map[uint][]QueueItem
 }
 
 func newQueueState() *queueState {
-	return &queueState{subs: map[uint]map[chan any]struct{}{}}
+	return &queueState{subs: map[uint]map[chan any]struct{}{}, taken: map[uint][]QueueItem{}}
+}
+
+func (q *queueState) setTaken(id uint, items []QueueItem) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(items) == 0 {
+		delete(q.taken, id)
+		return
+	}
+	q.taken[id] = items
+}
+
+func (q *queueState) getTaken(id uint) []QueueItem {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return append([]QueueItem(nil), q.taken[id]...)
 }
 
 func (q *queueState) lock(id uint) *sync.Mutex {
@@ -88,18 +134,29 @@ func (s *Service) publish(id uint, msg any) {
 }
 
 func (s *Service) publishQueue(id uint) {
-	items, err := database.ListQueue(s.db, id)
+	msg, err := s.Queue(id)
 	if err != nil {
 		log.Printf("[station %d] list queue: %v", id, err)
 		return
 	}
-	s.publish(id, QueueMsg{Type: "queue", Items: items})
+	s.publish(id, msg)
 }
 
-// Queue returns station id's current queue snapshot.
+// Queue returns station id's current queue snapshot: the messages being
+// sent, then the queue.
 func (s *Service) Queue(id uint) (QueueMsg, error) {
-	items, err := database.ListQueue(s.db, id)
-	return QueueMsg{Type: "queue", Items: items}, err
+	msgs, err := database.ListQueue(s.db, id)
+	if err != nil {
+		return QueueMsg{}, err
+	}
+	items := s.queue.getTaken(id)
+	for _, m := range msgs {
+		items = append(items, queueItem(m, "queued"))
+	}
+	if items == nil {
+		items = []QueueItem{}
+	}
+	return QueueMsg{Type: "queue", Items: items}, nil
 }
 
 // Limits on a prompt's attached files: opencode takes up to 20 MB a file.
@@ -212,6 +269,14 @@ func (s *Service) drain(ctx context.Context, id uint) {
 	if err != nil || len(msgs) == 0 {
 		return
 	}
+	// Taken but not sent yet: still shown, until each one reaches opencode
+	// (which then shows it in its inbox until the agent takes it).
+	taken := make([]QueueItem, len(msgs))
+	for i, m := range msgs {
+		taken[i] = queueItem(m, "sending")
+	}
+	s.queue.setTaken(id, taken)
+	defer s.queue.setTaken(id, nil)
 	s.publishQueue(id)
 
 	// One opencode prompt per queued message, in order, each steered into
@@ -226,7 +291,11 @@ func (s *Service) drain(ctx context.Context, id uint) {
 		// Images for a model that can't see them are described by the
 		// station's image decoder first (see decode.go). A decoder that
 		// fails leaves the message queued, like a failed send.
-		in, err := s.preparePrompt(ctx, st, m.Text, files)
+		in, err := s.preparePromptReporting(ctx, st, m.Text, files, func() {
+			taken[i].State = "decoding"
+			s.queue.setTaken(id, taken[i:])
+			s.publishQueue(id)
+		})
 		if err == nil {
 			err = s.promptWithRecovery(ctx, &st, in)
 		}
@@ -235,10 +304,13 @@ func (s *Service) drain(ctx context.Context, id uint) {
 			if rerr := database.RestoreQueue(s.db, msgs[i:]); rerr != nil {
 				log.Printf("[station %d] queue: restore: %v", id, rerr)
 			}
+			s.queue.setTaken(id, nil)
 			s.publishQueue(id)
 			s.publish(id, map[string]any{"type": "error", "error": err.Error()})
 			return
 		}
+		s.queue.setTaken(id, taken[i+1:])
+		s.publishQueue(id)
 	}
 }
 

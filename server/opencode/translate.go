@@ -93,6 +93,9 @@ type InboxItem struct {
 	ID     string `json:"id"`
 	Text   string `json:"text"`
 	Images int    `json:"images,omitempty"`
+	// ImageURLs: the images themselves (/media URLs), for showing them while
+	// the message waits.
+	ImageURLs []string `json:"image_urls,omitempty"`
 }
 
 // Tokens is one step's usage. Ctx is what the context window holds after
@@ -306,13 +309,15 @@ func (s *sessionState) inboxEvent(sid string) Event {
 	for _, id := range s.inboxOrder {
 		if it, ok := s.inbox[id]; ok && !it.synthetic {
 			text, nImages := it.text, countImages(it.files)
+			urls := AttachmentURLs(it.files)
 			if meta := readSBMeta(it.metadata); meta != nil {
 				if meta.Text != nil {
 					text = *meta.Text
 				}
 				nImages += len(meta.Images)
+				urls = append(urls, AttachmentURLs(meta.Images)...)
 			}
-			items = append(items, InboxItem{ID: id, Text: text, Images: nImages})
+			items = append(items, InboxItem{ID: id, Text: text, Images: nImages, ImageURLs: urls})
 		}
 	}
 	return Event{Type: "inbox", SessionID: sid, Items: items}

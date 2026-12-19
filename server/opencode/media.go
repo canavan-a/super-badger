@@ -188,3 +188,23 @@ func generatedImage(m Message) (path, state string, ok bool) {
 	}
 	return "", meta.State, false
 }
+
+// InlineImageURL registers an inline (base64) image and returns its /media
+// URL: for images that aren't in opencode yet (a queued message's).
+func InlineImageURL(mime, data string) string {
+	return MediaURL(media.put("data:"+data, MediaSource{Mime: mime, Data: data}))
+}
+
+// AttachmentURLs returns /media URLs for the images among files.
+func AttachmentURLs(files []FileAttachment) []string {
+	var out []string
+	for _, f := range files {
+		if !IsImageMime(f.Mime) {
+			continue
+		}
+		if id, ok := registerAttachment(f); ok {
+			out = append(out, MediaURL(id))
+		}
+	}
+	return out
+}

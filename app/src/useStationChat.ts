@@ -65,11 +65,26 @@ export interface QueuedMessage {
   // themselves are only held for local (not yet handed over) messages.
   images?: number;
   files?: PromptImage[];
+  // The images to show while it waits: /media URLs from the server, or
+  // data: URIs for a local message.
+  imageUrls?: string[];
+  // Server-side: "decoding" while the image decode model describes its
+  // images, "sending" once taken to send; either way it can't be removed.
+  state?: 'queued' | 'decoding' | 'sending';
   local?: boolean;
   // Already sent: opencode holds it for the agent's next step (between
   // tool calls), which during a long thinking stretch can take a while.
   // Shown waiting until it lands in the transcript; it can't be taken back.
   sent?: boolean;
+}
+
+// A queue item as the server sends it (server/station/queue.go's QueueItem).
+interface ServerQueueItem {
+  id: number;
+  text: string;
+  images?: number;
+  image_urls?: string[];
+  state?: QueuedMessage['state'];
 }
 
 export function useStationChat(stationId: number) {
@@ -311,10 +326,11 @@ export function useStationChat(stationId: number) {
         }
         if (msg.type === 'inbox') {
           setInbox(
-            (msg.items ?? []).map((m: {id: string; text: string; images?: number}) => ({
+            (msg.items ?? []).map((m: {id: string; text: string; images?: number; image_urls?: string[]}) => ({
               id: `inbox-${m.id}`,
               text: m.text,
               images: m.images,
+              imageUrls: m.image_urls,
               sent: true,
             })),
           );
@@ -324,10 +340,12 @@ export function useStationChat(stationId: number) {
           // Applied right away rather than batched: it's a whole snapshot,
           // and rare (one per queue change).
           setServerQueue(
-            (msg.items ?? []).map((m: {id: number; text: string; images?: number}) => ({
+            (msg.items ?? []).map((m: ServerQueueItem) => ({
               id: String(m.id),
               text: m.text,
               images: m.images,
+              imageUrls: m.image_urls,
+              state: m.state,
             })),
           );
           return;
@@ -399,7 +417,17 @@ export function useStationChat(stationId: number) {
       return;
     }
     const id = `local-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    setUnsentBoth([...unsentRef.current, {id, text, local: true, files, images: files?.length}]);
+    setUnsentBoth([
+      ...unsentRef.current,
+      {
+        id,
+        text,
+        local: true,
+        files,
+        images: files?.length,
+        imageUrls: files?.map(f => `data:${f.mime};base64,${f.data}`),
+      },
+    ]);
   }, []);
 
   // Drops one queued message — for every app on this station, since the
