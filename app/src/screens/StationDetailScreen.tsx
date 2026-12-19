@@ -93,6 +93,13 @@ export function StationDetailScreen({
   // the web the textarea is measured here instead, collapsed first so a
   // deleted line gives its height back.
   useLayoutEffect(() => {
+    // Empty (just sent, or everything deleted) is always one line. Android
+    // doesn't reliably fire onContentSizeChange when a multiline input is
+    // cleared from code, so without this the box kept its last grown height.
+    if (draft === '') {
+      setInputHeight(COMPOSER_MIN_HEIGHT);
+      return;
+    }
     if (Platform.OS !== 'web') return;
     const el = composerRef.current as unknown as HTMLTextAreaElement | null;
     if (!el?.style) return;
