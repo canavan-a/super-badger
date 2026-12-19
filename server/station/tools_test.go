@@ -46,7 +46,7 @@ func TestToolsOfferedOnlyWhenSetUp(t *testing.T) {
 	if err := svc.SaveTool(ToolImageModel, true, map[string]string{"base_url": "http://img/v1", "model": "z"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, svc); got != "show_image,show_video,decode_image" {
+	if got := toolNames(t, svc); got != "show_image,show_video,decode_image,edit_image" {
 		t.Fatalf("offered %q", got)
 	}
 	if _, err := runTool(t, svc, ToolImageModel, `{}`); err != ErrUnknownTool {
@@ -55,7 +55,7 @@ func TestToolsOfferedOnlyWhenSetUp(t *testing.T) {
 	if err := svc.SaveTool(ToolShowImage, false, map[string]string{"description": "Mine."}, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := toolNames(t, svc); got != "show_video,decode_image" {
+	if got := toolNames(t, svc); got != "show_video,decode_image,edit_image" {
 		t.Fatalf("offered %q", got)
 	}
 	if _, err := runTool(t, svc, ToolShowImage, `{"path":"a.png"}`); err == nil || !strings.Contains(err.Error(), "turned off") {
