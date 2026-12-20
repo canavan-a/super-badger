@@ -2,7 +2,15 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppState} from 'react-native';
 
 import {getStationHistory, getStationRunStatus, getStationUsage, PromptImage} from './api';
-import {answerQuestion, applyEvent, ChatState, emptyChatState, prependHistory, rebuildFromHistory} from './chat';
+import {
+  answerQuestion,
+  applyEvent,
+  BackgroundJob,
+  ChatState,
+  emptyChatState,
+  prependHistory,
+  rebuildFromHistory,
+} from './chat';
 import {settingsStore} from './settings';
 
 function wsURL(stationId: number): string {
@@ -106,6 +114,10 @@ export function useStationChat(stationId: number) {
   // What opencode holds for the agent's next step, replaced by every
   // {"type":"inbox"} snapshot.
   const [inbox, setInbox] = useState<QueuedMessage[]>([]);
+  // The session's background jobs, replaced by every {"type":"jobs"}
+  // snapshot (the server sends one on connect, after a resync and when the
+  // station moves to a new session).
+  const [jobs, setJobs] = useState<BackgroundJob[]>([]);
   // Typed while disconnected — in a ref too so the socket's onopen can hand
   // them over without depending on render timing.
   const unsentRef = useRef<QueuedMessage[]>([]);
@@ -321,6 +333,7 @@ export function useStationChat(stationId: number) {
         }
         if (msg.type === 'session_reset') {
           setInbox([]);
+          setJobs([]);
           // The station moved to a new session. Applied now with whatever is
           // buffered (not at the next flush), so it can't land after — and
           // wipe — the new session's history fetched below. That history has
@@ -346,6 +359,10 @@ export function useStationChat(stationId: number) {
               sent: true,
             })),
           );
+          return;
+        }
+        if (msg.type === 'jobs') {
+          setJobs(Array.isArray(msg.jobs) ? msg.jobs : []);
           return;
         }
         if (msg.type === 'queue') {
@@ -479,6 +496,11 @@ export function useStationChat(stationId: number) {
     }
   }, []);
 
+  // Stops one background job. Its end arrives as the next jobs snapshot.
+  const cancelJob = useCallback((jobID: string) => {
+    wsRef.current?.send(JSON.stringify({type: 'job_cancel', request_id: jobID}));
+  }, []);
+
   const rejectQuestion = useCallback((requestID: string) => {
     setState(prev => ({...prev, pendingQuestion: null}));
     wsRef.current?.send(JSON.stringify({type: 'question_reject', request_id: requestID}));
@@ -507,6 +529,7 @@ export function useStationChat(stationId: number) {
     setUnsentBoth([]);
     setServerQueue([]);
     setInbox([]);
+    setJobs([]);
     setState(emptyChatState);
   }, []);
 
@@ -525,6 +548,8 @@ export function useStationChat(stationId: number) {
     state,
     status,
     queue,
+    jobs,
+    cancelJob,
     send,
     removeQueued,
     reset,

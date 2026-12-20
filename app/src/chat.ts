@@ -24,6 +24,8 @@ export type Part =
       input?: unknown;
       output?: string;
       error?: string;
+      // The call runs as one of opencode's background jobs (see BackgroundJob).
+      background?: boolean;
     }
   | {kind: 'step-finish'; id: string; tokens?: number}
   | {kind: 'file'; id: string; label: string}
@@ -37,6 +39,24 @@ export type Part =
   // What an image decode model saw in the image part before it (the
   // station's model got this text instead of the image). name: the decoder.
   | {kind: 'decoded'; id: string; text: string; name?: string};
+
+// One of opencode's background jobs for the station's session: a shell
+// command left running, a subagent, an image or video being made, or a code
+// mode script. The server sends the whole list as a `jobs` snapshot (see
+// server/opencode/jobs.go) on connect and whenever one changes; finished
+// ones stay listed for a few minutes. label is the server's one-line name.
+export interface BackgroundJob {
+  id: string;
+  kind: 'shell' | 'subagent' | 'image' | 'video' | 'codemode' | string;
+  status: 'running' | 'completed' | 'error' | 'cancelled' | string;
+  label: string;
+  title?: string;
+  command?: string;
+  agent?: string;
+  description?: string;
+  path?: string;
+  time: {started: number; completed?: number};
+}
 
 export interface Turn {
   messageID: string;
@@ -196,6 +216,8 @@ export type EventMsg = {
   url?: string;
   mime?: string;
   name?: string;
+  background?: boolean;
+  jobs?: BackgroundJob[];
 };
 
 function ensureTurn(state: ChatState, messageID: string, role: 'user' | 'assistant'): ChatState {
@@ -254,6 +276,7 @@ function partFromEvent(evt: EventMsg, id: string): Part | null {
         input: evt.input,
         output: evt.output,
         error: evt.error,
+        background: evt.background || undefined,
       };
     }
     case 'step':

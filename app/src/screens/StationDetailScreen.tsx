@@ -37,6 +37,7 @@ import {
   StationDataPoint,
 } from '../api';
 import {allTurns, ChatState, Part, PendingPermission, PendingQuestion, Turn, turnText} from '../chat';
+import {BackgroundJobs} from '../components/BackgroundJobs';
 import {ChatImage} from '../components/ChatImage';
 import {ChatVideo} from '../components/ChatVideo';
 import {SailingSpinner} from '../components/SailingSpinner';
@@ -123,6 +124,8 @@ export function StationDetailScreen({
   const {
     state: chat,
     queue,
+    jobs,
+    cancelJob,
     removeQueued,
     send: sendWs,
     reset: resetChat,
@@ -469,6 +472,8 @@ export function StationDetailScreen({
           </View>
         )}
       </View>
+
+      <BackgroundJobs jobs={jobs} onCancel={cancelJob} theme={theme} />
 
       {queue.length > 0 && (
         <Text style={styles.queueBanner}>
@@ -1871,6 +1876,11 @@ function ToolPartView({part, styles}: {part: Extract<Part, {kind: 'tool'}>; styl
           <Text style={styles.promptMark}>{'$ '}</Text>
           {part.title || part.tool}
         </Text>
+        {part.background && (
+          <Text style={styles.toolBackgroundTag} accessibilityLabel="Runs in the background">
+            background
+          </Text>
+        )}
       </Pressable>
       {inputText ? (
         <Pressable onPress={() => setExpanded(e => !e)}>
@@ -2446,6 +2456,18 @@ function makeStyles(theme: Theme) {
       alignItems: 'center',
       gap: 6,
       minWidth: 0,
+    },
+    // On a tool call that runs as a background job (see BackgroundJobs).
+    toolBackgroundTag: {
+      fontSize: 10,
+      fontWeight: '700',
+      textTransform: 'uppercase',
+      color: theme.textMuted,
+      backgroundColor: theme.surfaceAlt,
+      paddingHorizontal: 6,
+      paddingVertical: 1,
+      borderRadius: 4,
+      overflow: 'hidden',
     },
     toolName: {
       flex: 1,

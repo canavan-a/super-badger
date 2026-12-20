@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"slices"
@@ -99,6 +100,38 @@ func (b *EventBroker) Inbox(sessionID string) Event {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.tr.Inbox(sessionID)
+}
+
+// Jobs is sessionID's background jobs snapshot (see jobs.go): re-read from
+// opencode, so a client that connects later, or after a resync, sees jobs
+// started while nothing was listening. If opencode can't list them (older
+// than 2.5), it's what the live stream has shown.
+func (b *EventBroker) Jobs(ctx context.Context, sessionID string) Event {
+	jobs, err := b.client.ListJobs(ctx, sessionID)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err != nil {
+		return b.tr.Jobs(sessionID)
+	}
+	return b.tr.SetJobs(sessionID, jobs, time.Now().UnixMilli())
+}
+
+// CancelJob stops one of sessionID's background jobs. A job ID the session
+// doesn't own is refused, so a client can only stop its own station's jobs.
+func (b *EventBroker) CancelJob(ctx context.Context, sessionID, jobID string) error {
+	b.mu.Lock()
+	owned := b.tr.HasJob(sessionID, jobID)
+	b.mu.Unlock()
+	if !owned {
+		b.Jobs(ctx, sessionID)
+		b.mu.Lock()
+		owned = b.tr.HasJob(sessionID, jobID)
+		b.mu.Unlock()
+	}
+	if !owned {
+		return fmt.Errorf("no background job %s in this session", jobID)
+	}
+	return b.client.CancelJob(ctx, jobID)
 }
 
 // Usage is sessionID's current context usage: from the live stream when a

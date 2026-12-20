@@ -19,7 +19,8 @@ import (
 //	msg              {messageID, role: user|assistant, done, finish?, error?, time?}
 //	part             {messageID, partID, kind, ...}  upsert of one part; kind is
 //	                   text|reasoning   text (full) or delta (append)
-//	                   tool             tool, status: pending|running|completed|error, input?, output?, error?
+//	                   tool             tool, status: pending|running|completed|error, input?, output?, error?,
+//	                                    background? (the call runs as a background job, see jobs.go)
 //	                   step             tokens (the step's usage)
 //	                   compaction       status: running|completed|failed, reason, error?
 //	                   notice           text
@@ -40,6 +41,7 @@ import (
 //	                   taken but not yet handed to the agent (it does at the next step,
 //	                   which in a long thinking stretch can take a while); clients show
 //	                   them stacked as sent-and-waiting until they land in the transcript
+//	jobs             {jobs: [Job]} snapshot of the session's background jobs (see jobs.go)
 //
 // The server also sends its own flat messages on the same socket: notice
 // {text, clear_error?}, error {error}, queue {items}, session_reset,
@@ -63,6 +65,8 @@ type Event struct {
 	Input  json.RawMessage `json:"input,omitempty"`
 	Output string          `json:"output,omitempty"`
 	Error  string          `json:"error,omitempty"`
+	// Background: a tool part whose call runs as a background job.
+	Background bool `json:"background,omitempty"`
 
 	Phase   string `json:"phase,omitempty"`
 	Reason  string `json:"reason,omitempty"`
@@ -80,6 +84,7 @@ type Event struct {
 	Questions  []Question      `json:"questions,omitempty"`
 
 	Items []InboxItem `json:"items,omitempty"`
+	Jobs  []Job       `json:"jobs,omitempty"`
 
 	// image parts
 	URL  string `json:"url,omitempty"`
@@ -180,12 +185,18 @@ func (e Envelope) SessionID() string {
 		Form      struct {
 			SessionID string `json:"sessionID"`
 		} `json:"form"`
+		Info struct {
+			SessionID string `json:"sessionID"`
+		} `json:"info"`
 	}
 	_ = json.Unmarshal(e.Data, &d)
 	if d.SessionID != "" {
 		return d.SessionID
 	}
-	return d.Form.SessionID
+	if d.Form.SessionID != "" {
+		return d.Form.SessionID
+	}
+	return d.Info.SessionID
 }
 
 // Part IDs. opencode identifies streamed text/reasoning by (message,
@@ -267,6 +278,7 @@ type sessionState struct {
 	lastStep   *Tokens
 	cost       float64
 	model      ModelRef
+	jobs       map[string]Job // job ID -> latest state (see jobs.go)
 }
 
 func NewTranslator() *Translator { return &Translator{sessions: map[string]*sessionState{}} }
@@ -382,6 +394,8 @@ type evData struct {
 		} `json:"payload"`
 	} `json:"item"`
 	Form *Form `json:"form"`
+	// experimental.job.updated
+	Info *Job `json:"info"`
 	// permission.asked
 	Action    string          `json:"action"`
 	Resources []string        `json:"resources"`
@@ -570,6 +584,10 @@ func (t *Translator) Translate(env Envelope) []Event {
 		if len(d.Input) > 0 {
 			p.Input = d.Input
 		}
+		finished := env.Type == "session.tool.success" || env.Type == "session.tool.failed"
+		if isBackgroundTool(p.Input, d.Metadata, finished) {
+			p.Background = true
+		}
 		switch env.Type {
 		case "session.tool.called", "session.tool.progress":
 			p.Status = "running"
@@ -624,6 +642,13 @@ func (t *Translator) Translate(env Envelope) []Event {
 	case "form.rejected", "form.cancelled", "form.deleted", "form.dismissed":
 		return []Event{ev(Event{Type: "question.rejected", ID: d.ID})}
 
+	case "experimental.job.updated":
+		if d.Info == nil || d.Info.ID == "" {
+			return nil
+		}
+		s.putJob(*d.Info, env.Created)
+		return []Event{s.jobsEvent(sid)}
+
 	case "session.deleted":
 		t.Forget(sid)
 	}
@@ -674,6 +699,9 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 			}
 		case "synthetic":
 			label := m.Description
+			if l, ok := backgroundResultLabel(m); ok {
+				label = l
+			}
 			if label == "" {
 				label = "Context added"
 			}
@@ -720,6 +748,7 @@ func FromMessages(sessionID string, msgs []Message) []Event {
 					}
 					_ = json.Unmarshal(c.State, &st)
 					p := Event{Type: "part", MessageID: m.ID, PartID: c.ID, Kind: "tool", Tool: c.Name, Status: st.Status, Input: st.Input}
+					p.Background = isBackgroundTool(st.Input, st.Metadata, st.Status != "" && st.Status != "pending" && st.Status != "running")
 					if p.Tool == "" {
 						p.Tool = "tool"
 					}

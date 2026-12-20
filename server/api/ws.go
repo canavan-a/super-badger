@@ -85,7 +85,9 @@ func wsSendHeartbeat(conn *websocket.Conn) error {
 // {"type":"question_reject","request_id":"..."} to answer opencode's
 // separate AskUserQuestion-style question mechanism (see question.asked
 // events — without a reply, opencode pauses that session's agent loop the
-// same way an unanswered permission does). Everything else on the wire
+// same way an unanswered permission does), or
+// {"type":"job_cancel","request_id":"<job ID>"} to stop one of the session's
+// background jobs (see the jobs event). Everything else on the wire
 // flows server -> client (opencode.Event JSON, forwarded as-is from the
 // shared EventBroker).
 type wsClientMessage struct {
@@ -191,6 +193,14 @@ func stationWS(svc *station.Service, broker *opencode.EventBroker) gin.HandlerFu
 					if err := svc.RejectQuestion(c.Request.Context(), id, msg.RequestID); err != nil {
 						sendErr("question_reject", err)
 					}
+				case msg.Type == "job_cancel" && msg.RequestID != "":
+					st, err := svc.Get(id)
+					if err == nil {
+						err = broker.CancelJob(c.Request.Context(), st.OpencodeSessionID, msg.RequestID)
+					}
+					if err != nil {
+						sendErr("job_cancel", err)
+					}
 				}
 			}
 		}()
@@ -258,6 +268,11 @@ func stationWS(svc *station.Service, broker *opencode.EventBroker) gin.HandlerFu
 		case writes <- broker.Inbox(sessionID):
 		default:
 		}
+		// The session's background jobs; changes arrive as jobs events.
+		select {
+		case writes <- broker.Jobs(c.Request.Context(), sessionID):
+		default:
+		}
 
 		for {
 			select {
@@ -269,6 +284,10 @@ func stationWS(svc *station.Service, broker *opencode.EventBroker) gin.HandlerFu
 					unsubscribe()
 					sessionID = changed.SessionID
 					events, unsubscribe = broker.Subscribe(sessionID)
+					if err := wsWrite(conn, broker.Jobs(c.Request.Context(), sessionID)); err != nil {
+						unsubscribe()
+						return
+					}
 					continue
 				}
 				if err := wsWrite(conn, m); err != nil {
@@ -282,6 +301,14 @@ func stationWS(svc *station.Service, broker *opencode.EventBroker) gin.HandlerFu
 				if err := wsWrite(conn, evt); err != nil {
 					unsubscribe()
 					return
+				}
+				// The translator restarted with the stream, so its jobs
+				// are gone: re-read them.
+				if evt.Type == "resync" {
+					if err := wsWrite(conn, broker.Jobs(c.Request.Context(), sessionID)); err != nil {
+						unsubscribe()
+						return
+					}
 				}
 			case w := <-writes:
 				if err := wsWrite(conn, w); err != nil {
