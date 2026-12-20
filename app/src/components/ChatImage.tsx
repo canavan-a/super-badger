@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {ActivityIndicator, Image, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
 
 import {mediaURL} from '../api';
+import {saveImage} from '../imageDownload';
 import {Theme} from '../theme';
 import {ImageViewer} from './ImageViewer';
 
@@ -16,10 +17,12 @@ const MAX_HEIGHT = 320;
 export const ChatImage = React.memo(function ChatImage({
   url,
   name,
+  mime,
   theme,
 }: {
   url: string;
   name?: string;
+  mime?: string;
   theme: Theme;
 }): React.JSX.Element {
   const uri = mediaURL(url);
@@ -77,7 +80,12 @@ export const ChatImage = React.memo(function ChatImage({
         )}
       </Pressable>
       <Modal visible={open} transparent animationType="fade" statusBarTranslucent onRequestClose={() => setOpen(false)}>
-        <ImageViewer uri={uri} aspect={aspect} onClose={() => setOpen(false)} />
+        <ImageViewer
+          uri={uri}
+          aspect={aspect}
+          onClose={() => setOpen(false)}
+          onDownload={() => saveImage(url, name, mime)}
+        />
       </Modal>
     </>
   );

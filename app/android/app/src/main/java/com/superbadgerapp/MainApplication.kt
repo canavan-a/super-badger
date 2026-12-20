@@ -19,6 +19,7 @@ class MainApplication : Application(), ReactApplication {
             PackageList(this).packages.apply {
               add(AppUpdaterPackage())
               add(AppIconPackage())
+              add(ImageSaverPackage())
             }
 
         override fun getJSMainModuleName(): String = "index"

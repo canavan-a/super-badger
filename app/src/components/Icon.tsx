@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Copy,
+  Download,
   GripVertical,
   ImagePlus,
   LucideIcon,
@@ -40,7 +41,8 @@ export type IconName =
   | 'stop'
   | 'plus'
   | 'terminal'
-  | 'image';
+  | 'image'
+  | 'download';
 
 const ICONS: Record<IconName, LucideIcon> = {
   kebab: MoreVertical,
@@ -58,6 +60,7 @@ const ICONS: Record<IconName, LucideIcon> = {
   plus: Plus,
   terminal: SquareTerminal,
   image: ImagePlus,
+  download: Download,
 };
 
 // Icons that read better solid than outlined (a hollow square doesn't read

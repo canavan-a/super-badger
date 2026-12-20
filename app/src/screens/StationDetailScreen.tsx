@@ -1392,7 +1392,7 @@ const TurnView = React.memo(function TurnView({
             return (
               <View key={id} style={[styles.bubble, synthetic ? styles.bubbleAssistant : styles.bubbleYou]}>
                 {part.kind === 'image' ? (
-                  <ChatImage url={part.url} name={part.name} theme={theme} />
+                  <ChatImage url={part.url} name={part.name} mime={part.mime} theme={theme} />
                 ) : (
                   <ChatVideo url={part.url} name={part.name} theme={theme} />
                 )}
@@ -1545,7 +1545,7 @@ const PartView = React.memo(function PartView({
     case 'notice':
       return <Text style={styles.notice}>{part.text}</Text>;
     case 'image':
-      return <ChatImage url={part.url} name={part.name} theme={theme} />;
+      return <ChatImage url={part.url} name={part.name} mime={part.mime} theme={theme} />;
     case 'video':
       return <ChatVideo url={part.url} name={part.name} theme={theme} />;
     case 'decoded':

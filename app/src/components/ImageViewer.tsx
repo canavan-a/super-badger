@@ -1,5 +1,6 @@
 import React, {useMemo, useRef, useState} from 'react';
 import {
+  ActivityIndicator,
   Animated,
   GestureResponderEvent,
   Image,
@@ -9,6 +10,7 @@ import {
   PanResponderGestureState,
   Pressable,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
 
@@ -34,7 +36,8 @@ const distance = (a: NativeTouchEvent, b: NativeTouchEvent) => Math.hypot(a.page
 // A full-screen image (shown inside a Modal): pinch to zoom around the
 // fingers, double tap to zoom in on a spot (or back out), drag to pan while
 // zoomed, and, unzoomed, drag it up or down to fling it away. A single tap
-// on an unzoomed image closes it, as does the close button.
+// on an unzoomed image closes it, as does the close button. With onDownload,
+// a download button beside it saves the image (see imageDownload.ts).
 //
 // Built on PanResponder and Animated (no gesture library): every transform
 // runs on the native driver, and the gesture math tracks the current values
@@ -43,12 +46,23 @@ export function ImageViewer({
   uri,
   aspect,
   onClose,
+  onDownload,
 }: {
   uri: string;
   // The image's width / height, once known; until then it's fitted square.
   aspect: number | null;
   onClose: () => void;
+  onDownload?: () => Promise<void>;
 }): React.JSX.Element {
+  const [save, setSave] = useState<{state: 'idle' | 'saving' | 'saved' | 'error'; error?: string}>({state: 'idle'});
+  const download = () => {
+    if (!onDownload || save.state === 'saving') return;
+    setSave({state: 'saving'});
+    onDownload().then(
+      () => setSave({state: 'saved'}),
+      (e: unknown) => setSave({state: 'error', error: e instanceof Error ? e.message : String(e)}),
+    );
+  };
   const [size, setSize] = useState({width: 0, height: 0});
   const sizeRef = useRef(size);
   sizeRef.current = size;
@@ -325,14 +339,39 @@ export function ImageViewer({
           <Image source={{uri}} style={fit} resizeMode="contain" accessibilityIgnoresInvertColors />
         </Animated.View>
       </View>
-      <Pressable
-        style={styles.close}
-        onPress={onClose}
-        accessibilityRole="button"
-        accessibilityLabel="Close image"
-        hitSlop={8}>
-        <Icon name="close" size={22} color="#fff" />
-      </Pressable>
+      <View style={styles.actions}>
+        {onDownload && (
+          <Pressable
+            style={styles.action}
+            onPress={download}
+            disabled={save.state === 'saving'}
+            accessibilityRole="button"
+            accessibilityLabel={save.state === 'saved' ? 'Image saved' : 'Download image'}
+            hitSlop={8}>
+            {save.state === 'saving' ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Icon name={save.state === 'saved' ? 'check' : 'download'} size={22} color="#fff" />
+            )}
+          </Pressable>
+        )}
+        <Pressable
+          style={styles.action}
+          onPress={onClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close image"
+          hitSlop={8}>
+          <Icon name="close" size={22} color="#fff" />
+        </Pressable>
+      </View>
+      {(save.state === 'saved' || save.state === 'error') && (
+        <Text
+          style={[styles.toast, save.state === 'error' && styles.toastError]}
+          onPress={() => setSave({state: 'idle'})}
+          accessibilityLiveRegion="polite">
+          {save.state === 'saved' ? 'Image saved' : `Couldn't save: ${save.error}`}
+        </Text>
+      )}
     </View>
   );
 }
@@ -350,10 +389,32 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  close: {
+  actions: {
     position: 'absolute',
     top: 36,
     right: 16,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  action: {
     padding: 8,
+    minWidth: 38,
+    alignItems: 'center',
+  },
+  toast: {
+    position: 'absolute',
+    bottom: 40,
+    alignSelf: 'center',
+    maxWidth: '85%',
+    color: '#fff',
+    fontSize: 13,
+    backgroundColor: 'rgba(40,40,40,0.9)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  toastError: {
+    backgroundColor: 'rgba(160,30,30,0.9)',
   },
 });
