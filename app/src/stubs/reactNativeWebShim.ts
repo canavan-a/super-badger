@@ -25,3 +25,16 @@ export const TurboModuleRegistry = {
     return null;
   },
 };
+
+// react-native-web has no PermissionsAndroid either; imageDownload.ts imports
+// it for its Android-only branch, which never runs on web.
+export const PermissionsAndroid = {
+  PERMISSIONS: {} as Record<string, string>,
+  RESULTS: {GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again'},
+  request(): Promise<string> {
+    return Promise.resolve('denied');
+  },
+  check(): Promise<boolean> {
+    return Promise.resolve(false);
+  },
+};
