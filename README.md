@@ -42,6 +42,13 @@ three assumptions. Super Galleon is built around that:
   station finishes, asks for permission, asks a question, or crosses a metric
   threshold, you get a notification (Android background push, desktop, or
   terminal bell), and you can answer the permission prompt from your phone.
+- **Slow commands don't stall the agent.** opencode waits for every tool call
+  of a step before the next one, so a long build leaves the GPU idle. The agent
+  is told to run slow commands in the background, and any shell command still
+  running after 15 seconds is moved there (`opencode.backgroundAfter`; `"0"`
+  turns it off). The agent gets the output when the command ends, and a station
+  only waiting for a background job isn't announced as finished, unless the
+  job goes on for more than two minutes.
 - **Stations, not sessions.** A *Station* is one model + one working directory +
   one persistent opencode session, with a name and a color. Keep one per
   project or per model, switch between them, and reset them when you need to.
@@ -98,7 +105,8 @@ hot reload, logs in `.data/logs`); `dev-help` lists the rest. Server config is
 environment variables: `SUPERBADGER_LISTEN_ADDR` (`:8080`),
 `SUPERBADGER_DB_PATH`, `SUPERBADGER_OPENCODE_URL` (`http://127.0.0.1:4096`),
 `SUPERBADGER_OPENCODE_PASSWORD` (or `SUPERBADGER_OPENCODE_PASSWORD_FILE`; opencode 2
-always requires it, and the NixOS module generates one), `SUPERBADGER_STATIC_DIR`.
+always requires it, and the NixOS module generates one), `SUPERBADGER_STATIC_DIR`,
+`SUPERBADGER_BACKGROUND_AFTER` (`15s`; `0` never moves commands to the background).
 
 ## Layout
 
@@ -107,5 +115,5 @@ always requires it, and the NixOS module generates one), `SUPERBADGER_STATIC_DIR
 - `tui/`: terminal client (its own Go module)
 - `app/`: React Native + web client
 - `opencode-plugin/`: the opencode plugin the module loads (context limits,
-  compaction recovery); `bun test` runs its tests
+  compaction recovery, background commands); `bun test` runs its tests
 - `flake.nix`, `module.nix`: dev shell, packages, NixOS module

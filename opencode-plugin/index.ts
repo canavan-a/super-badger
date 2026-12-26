@@ -39,12 +39,21 @@
 //    that would otherwise send prompts to the cloud. (An image model declared
 //    in opencode's config stays; that's an explicit choice.)
 //
+// 5. Background commands. opencode waits for every tool call of a step before
+//    the next one, so a slow build stalls the agent. This plugin tells a
+//    station's agent (not its subagents) to run slow commands in the
+//    background, and tells super-badger (POST <superbadgerURL>/internal/idle)
+//    which jobs a session leaves running when it goes idle, so waiting for a
+//    build doesn't alert as "finished". super-badger itself moves commands
+//    that run long to the background (server/station/background.go).
+//
 // Options (opencode.json `plugins: [{ package, options }]`), all optional:
 //   superbadgerURL   e.g. "http://127.0.0.1:8081" - per-model overrides and tools
 //   tokenFile        file holding the bearer token for /internal/*
 //   providers        provider IDs to probe (default: every openai-compatible one but "opencode")
 //   probeIntervalMs  default 10000
 //   maxOutput        cap for the derived output limit, default 8192
+//   backgroundGuidance  false: leave the advice of 5 out of the prompt
 import { Plugin } from "@opencode/plugin"
 import { readFileSync } from "node:fs"
 
@@ -68,6 +77,7 @@ interface ToolDef {
 const isToolDef = (t: any): t is ToolDef =>
   typeof t?.name === "string" && /^[a-zA-Z0-9_-]+$/.test(t.name) && typeof t.description === "string" && typeof t.input === "object"
 import {
+  BACKGROUND_GUIDANCE,
   type Overrides,
   PROBE_TIMEOUT_MS,
   cachedContext,
@@ -77,6 +87,7 @@ import {
   ensureTemplate,
   fitTranscript,
   flatten,
+  idleJobs,
   probeContext,
   rows,
   shouldProbe,
@@ -286,6 +297,48 @@ export default Plugin.define({
     // a provider event; catch them in the first seconds, not an interval later.
     const early = [500, 1_000, 2_000, 4_000].map((ms) => setTimeout(scheduleRefresh, ms))
     const timer = setInterval(refreshLogged, interval)
+
+    // ---- background commands ----
+
+    const subagent = new Map<string, boolean>() // session ID -> has a parent
+    const isSubagent = async (sessionID: string) => {
+      let is = subagent.get(sessionID)
+      if (is === undefined) {
+        const s: any = await ctx.session.get({ sessionID } as any)
+        is = Boolean((s?.data ?? s)?.parentID)
+        subagent.set(sessionID, is)
+      }
+      return is
+    }
+    const guide = async (event: any) => {
+      try {
+        if (!event.tools?.shell || (await isSubagent(event.sessionID))) return
+        event.system.push({ type: "text", text: BACKGROUND_GUIDANCE })
+      } catch (e) {
+        console.error("superbadger: background guidance skipped", e)
+      }
+    }
+    if (opts.backgroundGuidance !== false) {
+      await ctx.session.hook("context", guide)
+      // The same prompt as the turns before it, or the engine reads the whole transcript again.
+      await ctx.session.hook("compaction", guide)
+    }
+
+    if (sbURL) {
+      // A failing hook would fail the turn, so nothing here may throw.
+      await ctx.session.hook("experimental.idle", async (event: any) => {
+        try {
+          await fetch(`${sbURL}/internal/idle`, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...sbHeaders() },
+            body: JSON.stringify({ sessionID: event.sessionID, background: idleJobs(event) }),
+            signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
+          })
+        } catch (e) {
+          debug("idle report failed", e)
+        }
+      })
+    }
 
     // ---- compaction ----
 
