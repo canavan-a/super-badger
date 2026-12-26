@@ -23,6 +23,8 @@ export interface NotificationMsg {
   station_id: number;
   station_name: string;
   station_color?: string;
+  // agent_idle while a background job still runs: what the agent waits for.
+  waiting_on?: string;
   key?: string;
   // Owner-supplied display name for `key` (see StationSettingsScreen) —
   // empty when never set, in which case the raw key is used instead.
@@ -117,7 +119,9 @@ export async function handleNotificationMsg(msg: NotificationMsg): Promise<void>
       await notifee.displayNotification({
         id: `agent-idle-${msg.station_id}`,
         title: 'Agent idle',
-        body: `${msg.station_name} is waiting for your input`,
+        body: msg.waiting_on
+          ? `${msg.station_name} is still waiting for: ${msg.waiting_on}`
+          : `${msg.station_name} is waiting for your input`,
         data: data('chat'),
         android: {
           channelId: CH_ALERTS,

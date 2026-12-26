@@ -93,6 +93,18 @@ export function effectiveLimit(detected: number | undefined, override: Limit | u
 /** opencode 2.2's summary template headings (packages/core/src/session/compaction.ts SUMMARY_TEMPLATE). */
 const HEADINGS = ["## Objective", "## Requirements", "## Decisions", "## Work State", "## Next Move", "## Relevant Files", "## Important Context"]
 
+/**
+ * System prompt text for a station's own session. Not for subagents: one that ends its turn to wait for a job hands its
+ * parent an unfinished answer. Constant, so the engine's prompt cache stays valid.
+ */
+export const BACKGROUND_GUIDANCE = `# Slow commands
+Your next step only starts once every tool call of the current one has finished, so a slow command holds up everything.
+- Run builds, test suites, installs, downloads and other commands likely to take more than about 15 seconds with background: true on the shell tool. Start independent ones together. Run quick commands normally.
+- While they run, do work that doesn't depend on them. You are given each command's output automatically when it ends: never sleep, poll or re-run it to check.
+- Don't edit files a running command reads (the sources under test, for example): its result would be meaningless.
+- If nothing useful is left until a command ends, say briefly what you're waiting for and end your turn. You will be resumed with the result. Never report a running command as finished.
+- A command that runs long anyway may be moved to the background for you. Treat it the same way.`
+
 export const SUMMARY_PROMPT = `Summarize the conversation transcript below so another agent can continue the work without it.
 Reply with only the summary, as markdown, using exactly these section headings (omit a section if it does not apply):
 ${HEADINGS.join("\n")}
@@ -209,4 +221,14 @@ export function debug(...args: unknown[]) {
   try {
     appendFileSync(f, `${new Date().toISOString()} ${args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" ")}\n`)
   } catch {}
+}
+
+/** The background jobs whose end wakes an idle session: its own, not those its subagents left running. */
+export function idleJobs(event: { sessionID: string; background?: readonly any[] }): { id: string; label: string }[] {
+  return (event.background ?? [])
+    .filter((j) => j?.sessionID === event.sessionID)
+    .map((j) => ({
+      id: String(j.shellID ?? j.childSessionID ?? j.path ?? j.kind),
+      label: String(j.command ?? j.description ?? (j.path ? `image ${String(j.path).split("/").pop()}` : j.kind)),
+    }))
 }

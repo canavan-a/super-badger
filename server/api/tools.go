@@ -13,6 +13,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"main/opencode"
 	"main/station"
 )
 
@@ -55,6 +56,23 @@ func saveTool(svc *station.Service) gin.HandlerFunc {
 			return
 		}
 		listTools(svc)(c)
+	}
+}
+
+// internalIdle: {sessionID, background: [{id, label}]}, the jobs a session
+// leaves running as it goes idle (see opencode/idlewait.go).
+func internalIdle(svc *station.Service) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		var body struct {
+			SessionID  string             `json:"sessionID"`
+			Background []opencode.IdleJob `json:"background"`
+		}
+		if err := c.ShouldBindJSON(&body); err != nil || body.SessionID == "" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "sessionID is required"})
+			return
+		}
+		svc.ReportIdle(body.SessionID, body.Background)
+		c.Status(http.StatusNoContent)
 	}
 }
 

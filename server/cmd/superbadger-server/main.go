@@ -59,6 +59,7 @@ func main() {
 	// Auto mode's "compacting" pings ride the same notification feed.
 	svc.SetNotifier(func(m map[string]any) { hub.Broadcast(notify.Msg(m)) })
 	go svc.RunAutoMode(ctx)
+	go svc.RunAutoBackground(ctx, cfg.BackgroundAfter)
 
 	mm := metrics.NewManager(db, notifier)
 	mm.Start(ctx)

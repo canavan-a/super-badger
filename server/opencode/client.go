@@ -186,6 +186,12 @@ func (c *Client) Interrupt(ctx context.Context, sessionID string) error {
 	return c.do(ctx, "POST", "/api/session/"+sessionID+"/interrupt?resume=false", nil, nil)
 }
 
+// Background moves the tool calls blocking the session's step (shell
+// commands, subagents) to the background. A no-op when none are.
+func (c *Client) Background(ctx context.Context, sessionID string) error {
+	return c.do(ctx, "POST", "/api/session/"+sessionID+"/background", nil, nil)
+}
+
 // Compact asks opencode to summarize the session's older turns. It returns
 // at once with the compaction's message ID; progress arrives as
 // session.compaction.{started,ended,failed} events.

@@ -229,6 +229,17 @@ func isBackgroundTool(input, metadata json.RawMessage, finished bool) bool {
 	return finished && (meta.ShellID != "" || meta.JobID != "")
 }
 
+// metadataShellID is the shell ID in a tool call's metadata, if any.
+func metadataShellID(metadata json.RawMessage) string {
+	var meta struct {
+		ShellID string `json:"shellID"`
+	}
+	if len(metadata) == 0 || json.Unmarshal(metadata, &meta) != nil {
+		return ""
+	}
+	return meta.ShellID
+}
+
 // backgroundResultLabel is the transcript notice for the message opencode
 // adds when a background job ends (its result, for the agent): which job,
 // and how it ended. ok is false for any other synthetic message, and for
