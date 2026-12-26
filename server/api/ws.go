@@ -391,10 +391,14 @@ func notificationsWS(svc *station.Service, broker *opencode.EventBroker, hub *no
 				var msg gin.H
 				switch evt.Type {
 				case "status":
-					if evt.Status != "idle" {
+					// Quiet: only waiting for a background job, not done.
+					if evt.Status != "idle" || evt.Quiet {
 						continue
 					}
 					msg = gin.H{"type": "agent_idle"}
+					if evt.WaitingOn != "" {
+						msg["waiting_on"] = evt.WaitingOn
+					}
 				case "permission.asked":
 					msg = gin.H{"type": "permission_requested"}
 				case "question.asked":

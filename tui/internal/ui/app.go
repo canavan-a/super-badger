@@ -575,6 +575,7 @@ func (a *App) onNotification(raw json.RawMessage) tea.Cmd {
 		Type        string  `json:"type"`
 		StationID   uint    `json:"station_id"`
 		StationName string  `json:"station_name"`
+		WaitingOn   string  `json:"waiting_on"`
 		Key         string  `json:"key"`
 		Label       string  `json:"label"`
 		Decimals    int     `json:"decimals"`
@@ -588,6 +589,9 @@ func (a *App) onNotification(raw json.RawMessage) tea.Cmd {
 	switch n.Type {
 	case "agent_idle":
 		what, title, body = "finished", n.StationName+" finished", "The agent is done and waiting for you."
+		if n.WaitingOn != "" {
+			what, title, body = "is waiting for a background job", n.StationName+" is idle", "Still waiting for: "+n.WaitingOn
+		}
 	case "permission_requested":
 		what, title, body = "needs permission", n.StationName+" needs permission", "Open Super Galleon to allow or reject."
 	case "question_requested":

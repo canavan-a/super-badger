@@ -27,7 +27,7 @@ import (
 //	                   image            url (on this server, see media.go), mime, name?
 //	                   decoded          text (an image decoder's description of the
 //	                                    image part before it), name (the decoder)
-//	status           {status: busy|idle|retry, attempt?, at?, error?}
+//	status           {status: busy|idle|retry, attempt?, at?, error?, waiting_on?}
 //	compaction       {phase: started|ended|failed, reason: auto|manual, error?}
 //	usage            {tokens (last step: what the context holds now), cost (session total), contextLimit?}
 //	error            {error, kind: overflow|compaction|provider|other}
@@ -67,6 +67,13 @@ type Event struct {
 	Error  string          `json:"error,omitempty"`
 	// Background: a tool part whose call runs as a background job.
 	Background bool `json:"background,omitempty"`
+	// ShellID: a shell tool part whose command has started.
+	ShellID string `json:"-"`
+
+	// An idle status while background jobs keep running (see idlewait.go):
+	// what the session waits for, and whether to hold back the idle alert.
+	WaitingOn string `json:"waiting_on,omitempty"`
+	Quiet     bool   `json:"-"`
 
 	Phase   string `json:"phase,omitempty"`
 	Reason  string `json:"reason,omitempty"`
@@ -587,6 +594,9 @@ func (t *Translator) Translate(env Envelope) []Event {
 		finished := env.Type == "session.tool.success" || env.Type == "session.tool.failed"
 		if isBackgroundTool(p.Input, d.Metadata, finished) {
 			p.Background = true
+		}
+		if id := metadataShellID(d.Metadata); id != "" {
+			p.ShellID = id
 		}
 		switch env.Type {
 		case "session.tool.called", "session.tool.progress":

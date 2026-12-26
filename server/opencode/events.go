@@ -39,6 +39,8 @@ type EventBroker struct {
 	markerMu sync.Mutex
 	markers  map[string]*markerState
 
+	idle idleWaits // see idlewait.go
+
 	limitsMu  sync.Mutex
 	limits    map[ModelRef]int
 	limitsAt  time.Time
@@ -52,6 +54,7 @@ func NewEventBroker(client *Client) *EventBroker {
 		subs:      make(map[string]map[chan Event]struct{}),
 		allSubs:   make(map[chan Event]struct{}),
 		markers:   make(map[string]*markerState),
+		idle:      idleWaits{sessions: make(map[string]*idleWait)},
 		limitsTTL: 15 * time.Second,
 	}
 }
@@ -64,6 +67,7 @@ func (b *EventBroker) Forget(sessionID string) {
 	b.markerMu.Lock()
 	delete(b.markers, sessionID)
 	b.markerMu.Unlock()
+	b.forgetIdle(sessionID)
 }
 
 // History returns one page of sessionID's transcript as events, oldest
@@ -330,6 +334,13 @@ func (b *EventBroker) Dispatch(env Envelope) {
 
 	for _, e := range events {
 		switch e.Type {
+		case "status":
+			switch {
+			case e.Status == "busy":
+				b.wake(e.SessionID)
+			case env.Type == "session.execution.succeeded":
+				b.markIdle(&e)
+			}
 		case "usage":
 			e.ContextLimit = b.ContextLimit(context.Background(), model)
 		case "compaction":
@@ -430,6 +441,17 @@ func (b *EventBroker) deliver(e Event) {
 			// reconnect.
 		}
 	}
+	b.sendAll(e)
+}
+
+// deliverAll delivers e to the all-session subscribers only.
+func (b *EventBroker) deliverAll(e Event) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sendAll(e)
+}
+
+func (b *EventBroker) sendAll(e Event) {
 	for ch := range b.allSubs {
 		select {
 		case ch <- e:

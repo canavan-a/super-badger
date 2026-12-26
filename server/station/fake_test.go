@@ -26,6 +26,7 @@ type fakeOpencode struct {
 	prompts    [][]string      // one entry per prompt (a single text each)
 	promptSess []string
 	compacts   int
+	background []string // sessions told to background their blocking tools
 	synthetic  []string
 	created    []string
 	messages   map[string][]opencode.Message // newest first
@@ -100,6 +101,12 @@ func (f *fakeOpencode) handler() http.Handler {
 		defer f.mu.Unlock()
 		f.compacts++
 		wrap(w, map[string]any{"id": "msg_compact"})
+	})
+	mux.HandleFunc("POST /api/session/{id}/background", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.background = append(f.background, r.PathValue("id"))
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /api/session/{id}/synthetic", func(w http.ResponseWriter, r *http.Request) {
 		var body struct {

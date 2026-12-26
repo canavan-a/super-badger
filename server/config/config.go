@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"time"
 )
 
 type Config struct {
@@ -18,6 +19,10 @@ type Config struct {
 	// are unaffected.
 	StaticDir        string
 	StaticListenAddr string
+	// BackgroundAfter is how long an agent's shell command may hold up its
+	// turn before it's moved to the background (0: never). See
+	// station.RunAutoBackground.
+	BackgroundAfter time.Duration
 }
 
 func Load() Config {
@@ -33,6 +38,7 @@ func Load() Config {
 		MullvadBin:       getEnv("SUPERBADGER_MULLVAD_BIN", "mullvad"),
 		StaticDir:        os.Getenv("SUPERBADGER_STATIC_DIR"),
 		StaticListenAddr: getEnv("SUPERBADGER_STATIC_LISTEN_ADDR", ":8081"),
+		BackgroundAfter:  duration("SUPERBADGER_BACKGROUND_AFTER", "15s"),
 	}
 }
 
@@ -41,6 +47,14 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func duration(key, fallback string) time.Duration {
+	d, err := time.ParseDuration(getEnv(key, fallback))
+	if err != nil {
+		log.Fatalf("%s: %v", key, err)
+	}
+	return d
 }
 
 // secret reads key's value from the file named by key_FILE when that is

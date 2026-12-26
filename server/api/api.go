@@ -48,6 +48,7 @@ func NewRouter(svc *station.Service, oc *opencode.Client, mv *mullvad.Client, br
 	r.GET("/internal/tools", localOnly, internalToolDefs(svc))
 	r.POST("/internal/tools/:name", localOnly, internalRunTool(svc))
 	r.GET("/internal/image-model", localOnly, internalImageModel(svc))
+	r.POST("/internal/idle", localOnly, internalIdle(svc))
 	r.Use(RequireAuth(db))
 
 	// Liveness of superbadger itself — deliberately not touching opencode or

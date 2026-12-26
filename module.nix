@@ -164,7 +164,8 @@ in
             detected from llama.cpp / Strata engines (with overrides from the
             app), recovery from compactions whose summary fails, and
             super-badger's agent tools and image model (show/decode images,
-            image generation; set up in the app's Settings → Tools).
+            image generation; set up in the app's Settings → Tools), and
+            advice to the agent to run slow commands in the background.
           '';
         };
         options = lib.mkOption {
@@ -173,6 +174,19 @@ in
           example = { probeIntervalMs = 10000; maxOutput = 8192; providers = [ "nixllm" ]; };
           description = "Extra plugin options (see opencode-plugin/index.ts).";
         };
+      };
+
+      backgroundAfter = lib.mkOption {
+        type = lib.types.str;
+        default = "15s";
+        example = "0";
+        description = ''
+          How long an agent's shell command may hold up its turn before it is
+          moved to the background, as a Go duration string. The agent then
+          goes on with other work and gets the output when the command ends.
+          opencode lifts a command's timeout when it is moved. "0" turns this
+          off.
+        '';
       };
 
       compaction.keepTokens = lib.mkOption {
@@ -402,6 +416,7 @@ in
         SUPERBADGER_DB_PATH = cfg.dbPath;
         SUPERBADGER_OPENCODE_URL = "http://${cfg.opencode.hostname}:${toString cfg.opencode.port}";
         SUPERBADGER_OPENCODE_PASSWORD_FILE = "%d/opencode-password";
+        SUPERBADGER_BACKGROUND_AFTER = cfg.opencode.backgroundAfter;
       } // lib.optionalAttrs (cfg.metrics.url != null) {
         SUPERBADGER_METRICS_URL = cfg.metrics.url;
         SUPERBADGER_METRICS_INTERVAL = cfg.metrics.interval;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { contextFromProps, effectiveLimit, ensureTemplate, fitTranscript, flatten, hasTemplateHeading, propsURL, shouldProbe } from "./lib.ts"
+import { contextFromProps, effectiveLimit, ensureTemplate, fitTranscript, flatten, hasTemplateHeading, idleJobs, propsURL, shouldProbe } from "./lib.ts"
 
 describe("propsURL", () => {
   test("strips /v1", () => {
@@ -125,4 +125,24 @@ describe("flatten / fitTranscript", () => {
   test("fitTranscript keeps everything that fits", () => {
     expect(fitTranscript(["a", "b"], 100)).toBe("a\n\nb")
   })
+})
+
+describe("idleJobs", () => {
+  test("nothing running", () => expect(idleJobs({ sessionID: "s" })).toEqual([]))
+  test("own jobs only, each with an id and a label", () =>
+    expect(
+      idleJobs({
+        sessionID: "s",
+        background: [
+          { kind: "shell", sessionID: "s", shellID: "sh_1", command: "make" },
+          { kind: "image", sessionID: "s", path: "/x/cat.png", model: "p/m" },
+          { kind: "subagent", sessionID: "s", childSessionID: "c", agent: "explore", description: "find auth" },
+          { kind: "shell", sessionID: "c", shellID: "sh_2", command: "sleep 99" },
+        ],
+      }),
+    ).toEqual([
+      { id: "sh_1", label: "make" },
+      { id: "/x/cat.png", label: "image cat.png" },
+      { id: "c", label: "find auth" },
+    ]))
 })
