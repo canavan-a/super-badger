@@ -43,6 +43,7 @@ import {ChatVideo} from '../components/ChatVideo';
 import {SailingSpinner} from '../components/SailingSpinner';
 import {Icon} from '../components/Icon';
 import {PixelField} from '../components/PixelField';
+import {MONO, SANS} from '../fonts';
 import {Attachment, MAX_ATTACHMENTS, pickImages} from '../imageAttach';
 import {CodeBlockSegment, parseMarkdown, TableSegment, tableColumnWidths} from '../markdown';
 import {platformConfirm} from '../platformConfirm';
@@ -52,17 +53,9 @@ import {QueuedMessage, useStationChat} from '../useStationChat';
 
 type Styles = ReturnType<typeof makeStyles>;
 
-// Code's typeface: code blocks and inline code only. Everything else in the
-// chat uses the system font, like the rest of the app.
-const MONO = Platform.select({
-  android: 'monospace',
-  ios: 'Menlo',
-  default: 'ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, monospace',
-});
-
 // The composer grows with its wrapped text up to COMPOSER_MAX_LINES, then
 // scrolls inside. Heights include the 1px border and vertical padding.
-const COMPOSER_LINE_HEIGHT = 20;
+const COMPOSER_LINE_HEIGHT = 22;
 const COMPOSER_PAD_V = 8;
 const COMPOSER_MAX_LINES = 6;
 const COMPOSER_MIN_HEIGHT = COMPOSER_LINE_HEIGHT + 2 * COMPOSER_PAD_V + 2;
@@ -484,7 +477,11 @@ export function StationDetailScreen({
 
       <View style={styles.composer}>
         {attachments.length > 0 && (
-          <ScrollView horizontal style={styles.attachRow} contentContainerStyle={styles.attachRowContent}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.attachRow}
+            contentContainerStyle={styles.attachRowContent}>
             {attachments.map(a => (
               <View key={a.key} style={styles.attachThumb}>
                 <Image source={{uri: a.uri}} style={styles.attachThumbImage} resizeMode="cover" />
@@ -866,6 +863,7 @@ function LinearChatList({
       <FlatList
         ref={listRef}
         style={styles.chat}
+        showsVerticalScrollIndicator={false}
         data={turns}
         keyExtractor={turn => turn.messageID}
         renderItem={renderItem}
@@ -1119,6 +1117,7 @@ function InvertedChatList({
       <FlatList
         ref={listRef}
         style={styles.chat}
+        showsVerticalScrollIndicator={false}
         inverted
         data={data}
         keyExtractor={turn => turn.messageID}
@@ -1176,7 +1175,7 @@ function ChatList(props: ChatListProps): React.JSX.Element {
         onRequestClose={() => setSelectionText(null)}>
         <Pressable style={styles.selectBackdrop} onPress={() => setSelectionText(null)}>
           <Pressable style={styles.selectCard} onPress={() => {}}>
-            <ScrollView style={styles.selectScroll}>
+            <ScrollView style={styles.selectScroll} showsVerticalScrollIndicator={false}>
               <Text selectable style={styles.selectText}>
                 {selectionText}
               </Text>
@@ -1669,6 +1668,7 @@ function MarkdownText({
 // to dominate the whole chat FlatList row (see ToolPartView's numberOfLines
 // truncation above, which this mirrors).
 const CODE_BLOCK_COLLAPSED_LINES = 12;
+const CODE_LINE_HEIGHT = 20;
 
 // Spread onto the content *inside* a horizontal ScrollView that sits in the
 // assistant bubble. The bubble is a Pressable (long-press to select), so a
@@ -1768,7 +1768,7 @@ const TableView = React.memo(function TableView({
   seg: TableSegment;
   styles: Styles;
 }): React.JSX.Element {
-  const widths = useMemo(() => tableColumnWidths(seg), [seg]);
+  const widths = useMemo(() => tableColumnWidths(seg, {charWidth: 7.6, padding: 20}), [seg]);
   const renderRow = (cells: TableSegment['header'], header: boolean, key: number | string, last: boolean) => (
     <View key={key} style={[styles.tableRow, header && styles.tableHeaderRow, last && styles.tableRowLast]}>
       {cells.map((runs, c) => (
@@ -1814,9 +1814,9 @@ const LIST_BULLETS = ['•', '◦', '▪'];
 // Headings step up in size from the body text; the accent color marks them
 // too.
 const HEADING_STYLES: Record<number, object> = {
-  1: {fontSize: 19, lineHeight: 26, fontWeight: '800'},
-  2: {fontSize: 17, lineHeight: 24, fontWeight: '700'},
-  3: {fontSize: 15, lineHeight: 22, fontWeight: '700'},
+  1: {fontSize: 23, lineHeight: 30, fontWeight: '700', letterSpacing: -0.5},
+  2: {fontSize: 20, lineHeight: 27, fontWeight: '700', letterSpacing: -0.35},
+  3: {fontSize: 17, lineHeight: 24, fontWeight: '600', letterSpacing: -0.2},
 };
 
 // Long unbroken lines (a path, a URL, single-line output with no spaces)
@@ -1948,6 +1948,7 @@ function makeStyles(theme: Theme) {
       paddingVertical: 14,
     },
     menuRowText: {
+      fontFamily: SANS,
       fontSize: 15,
       fontWeight: '600',
       color: theme.text,
@@ -1980,8 +1981,10 @@ function makeStyles(theme: Theme) {
       padding: 14,
     },
     selectText: {
-      fontSize: 15,
-      lineHeight: 21,
+      fontFamily: SANS,
+      fontSize: 16,
+      letterSpacing: -0.15,
+      lineHeight: 25,
       color: theme.text,
     },
     selectActions: {
@@ -1991,12 +1994,14 @@ function makeStyles(theme: Theme) {
       borderTopColor: theme.border,
     },
     directory: {
+      fontFamily: SANS,
       fontSize: 11,
       color: theme.textMuted,
       marginTop: 2,
       paddingHorizontal: 16,
     },
     unreachableHint: {
+      fontFamily: SANS,
       fontSize: 12,
       color: theme.danger,
       paddingHorizontal: 16,
@@ -2026,12 +2031,14 @@ function makeStyles(theme: Theme) {
       borderBottomColor: theme.danger,
     },
     chatError: {
+      fontFamily: SANS,
       flex: 1,
       minWidth: 0,
       color: theme.danger,
       fontSize: 13,
     },
     chatNotice: {
+      fontFamily: SANS,
       color: theme.textMuted,
       paddingHorizontal: 16,
       paddingTop: 8,
@@ -2050,11 +2057,13 @@ function makeStyles(theme: Theme) {
       backgroundColor: theme.surfaceAlt,
     },
     permissionTitle: {
+      fontFamily: SANS,
       fontSize: 13,
       fontWeight: '700',
       color: theme.text,
     },
     permissionPatterns: {
+      fontFamily: SANS,
       fontSize: 12,
       color: theme.textMuted,
       marginTop: 4,
@@ -2074,6 +2083,7 @@ function makeStyles(theme: Theme) {
       backgroundColor: theme.danger,
     },
     permissionButtonText: {
+      fontFamily: SANS,
       color: theme.primaryText,
       fontWeight: '600',
       fontSize: 13,
@@ -2094,16 +2104,19 @@ function makeStyles(theme: Theme) {
       backgroundColor: theme.surfaceAlt,
     },
     questionOptionLabel: {
+      fontFamily: SANS,
       fontSize: 13,
       fontWeight: '600',
       color: theme.text,
     },
     questionOptionDesc: {
+      fontFamily: SANS,
       fontSize: 11,
       color: theme.textMuted,
       marginTop: 2,
     },
     questionCustomInput: {
+      fontFamily: SANS,
       marginTop: 8,
       borderWidth: 1,
       borderColor: theme.border,
@@ -2144,6 +2157,7 @@ function makeStyles(theme: Theme) {
       elevation: 4,
     },
     jumpToBottomText: {
+      fontFamily: SANS,
       color: theme.text,
       fontSize: 12,
       fontWeight: '600',
@@ -2218,12 +2232,14 @@ function makeStyles(theme: Theme) {
       backgroundColor: theme.surfaceAlt,
     },
     queuedBadgeText: {
+      fontFamily: SANS,
       fontSize: 10,
       fontWeight: '700',
       textTransform: 'uppercase',
       color: theme.textMuted,
     },
     queueBanner: {
+      fontFamily: SANS,
       fontSize: 12,
       color: theme.textMuted,
       paddingHorizontal: 16,
@@ -2236,7 +2252,9 @@ function makeStyles(theme: Theme) {
       maxWidth: '85%',
     },
     decodedText: {
-      fontSize: 12,
+      fontFamily: SANS,
+      fontSize: 13,
+      lineHeight: 19,
       color: theme.textMuted,
     },
     // Notices and other agent-side items: no bubble either.
@@ -2250,21 +2268,26 @@ function makeStyles(theme: Theme) {
     // The agent's reply, straight on the background.
     agentTurn: {
       alignSelf: 'stretch',
-      gap: 6,
+      gap: 10,
     },
     agentLabel: {
+      fontFamily: SANS,
       fontSize: 13,
       fontWeight: '600',
       color: theme.primary,
     },
     youText: {
-      fontSize: 15,
-      lineHeight: 22,
+      fontFamily: SANS,
+      fontSize: 16,
+      letterSpacing: -0.15,
+      lineHeight: 25,
       color: theme.text,
     },
     assistantText: {
-      fontSize: 15,
-      lineHeight: 22,
+      fontFamily: SANS,
+      fontSize: 16,
+      letterSpacing: -0.15,
+      lineHeight: 25,
       color: theme.text,
     },
     cursor: {
@@ -2303,7 +2326,7 @@ function makeStyles(theme: Theme) {
     },
     // Numbers right-aligned in a wider gutter, so "9." and "10." line up.
     listNumber: {
-      width: 22,
+      width: 24,
       textAlign: 'right',
       fontVariant: ['tabular-nums'],
     },
@@ -2311,7 +2334,8 @@ function makeStyles(theme: Theme) {
       fontFamily: MONO,
       backgroundColor: theme.inlineCodeBg,
       color: theme.primary,
-      fontSize: 12,
+      fontSize: 14,
+      letterSpacing: 0,
     },
     codeBlock: {
       backgroundColor: theme.codeBg,
@@ -2327,7 +2351,8 @@ function makeStyles(theme: Theme) {
       marginBottom: 4,
     },
     codeLang: {
-      fontSize: 10,
+      fontFamily: MONO,
+      fontSize: 11,
       fontWeight: '700',
       color: theme.textMuted,
       textTransform: 'uppercase',
@@ -2339,14 +2364,15 @@ function makeStyles(theme: Theme) {
       padding: 4,
     },
     codeCopiedText: {
-      fontSize: 10,
+      fontFamily: SANS,
+      fontSize: 11,
       fontWeight: '600',
       color: theme.textMuted,
     },
     codeText: {
       fontFamily: MONO,
-      fontSize: 12,
-      lineHeight: 16,
+      fontSize: 13,
+      lineHeight: CODE_LINE_HEIGHT,
       color: theme.codeText,
     },
     // A hard height cap via maxHeight on the wrapping View (not
@@ -2358,11 +2384,11 @@ function makeStyles(theme: Theme) {
     // enormous block (a huge table, a long log dump) can't grow to dominate
     // the whole chat even when expanded; you scroll within the block itself.
     codeScrollClamped: {
-      maxHeight: 16 * CODE_BLOCK_COLLAPSED_LINES,
+      maxHeight: CODE_LINE_HEIGHT * CODE_BLOCK_COLLAPSED_LINES,
       overflow: 'hidden',
     },
     codeScrollExpanded: {
-      maxHeight: 16 * 40,
+      maxHeight: CODE_LINE_HEIGHT * 40,
       overflow: 'hidden',
     },
     tableScroll: {
@@ -2398,7 +2424,9 @@ function makeStyles(theme: Theme) {
       borderRightWidth: 0,
     },
     tableText: {
-      fontSize: 12,
+      fontFamily: SANS,
+      fontSize: 14,
+      lineHeight: 20,
       color: theme.text,
     },
     reasoningBox: {
@@ -2407,16 +2435,19 @@ function makeStyles(theme: Theme) {
       paddingLeft: 10,
     },
     reasoningLabel: {
-      fontSize: 11,
+      fontFamily: SANS,
+      fontSize: 12,
       color: theme.textMuted,
       marginBottom: 2,
     },
     reasoningText: {
-      fontSize: 12,
-      lineHeight: 18,
+      fontFamily: SANS,
+      fontSize: 14,
+      lineHeight: 21,
       color: theme.textMuted,
     },
     chip: {
+      fontFamily: SANS,
       fontSize: 12,
       color: theme.textMuted,
       backgroundColor: theme.surfaceAlt,
@@ -2426,7 +2457,8 @@ function makeStyles(theme: Theme) {
       borderRadius: 10,
     },
     notice: {
-      fontSize: 11,
+      fontFamily: SANS,
+      fontSize: 12,
       color: theme.textMuted,
       fontStyle: 'italic',
     },
@@ -2438,6 +2470,7 @@ function makeStyles(theme: Theme) {
       alignSelf: 'stretch',
     },
     toolStatus: {
+      fontFamily: SANS,
       fontSize: 12,
       width: 14,
       textAlign: 'center',
@@ -2459,6 +2492,7 @@ function makeStyles(theme: Theme) {
     },
     // On a tool call that runs as a background job (see BackgroundJobs).
     toolBackgroundTag: {
+      fontFamily: SANS,
       fontSize: 10,
       fontWeight: '700',
       textTransform: 'uppercase',
@@ -2470,18 +2504,21 @@ function makeStyles(theme: Theme) {
       overflow: 'hidden',
     },
     toolName: {
+      fontFamily: MONO,
       flex: 1,
       minWidth: 0,
-      fontSize: 12,
+      fontSize: 13,
       fontWeight: '600',
       color: theme.text,
     },
     toolOutput: {
+      fontFamily: MONO,
       borderLeftWidth: 1,
       borderLeftColor: theme.border,
       paddingLeft: 8,
       marginLeft: 6,
-      fontSize: 11,
+      fontSize: 12,
+      lineHeight: 18,
       color: theme.textMuted,
       marginTop: 4,
       flexShrink: 1,
@@ -2493,11 +2530,13 @@ function makeStyles(theme: Theme) {
       wordBreak: 'break-all',
     },
     toolError: {
+      fontFamily: MONO,
       borderLeftWidth: 1,
       borderLeftColor: theme.danger,
       paddingLeft: 8,
       marginLeft: 6,
-      fontSize: 11,
+      fontSize: 12,
+      lineHeight: 18,
       color: theme.danger,
       marginTop: 4,
       flexShrink: 1,
@@ -2508,11 +2547,13 @@ function makeStyles(theme: Theme) {
     // while pending/running so there's something to look at besides the bare
     // tool name (e.g. the actual bash command about to run).
     toolInputText: {
+      fontFamily: MONO,
       borderLeftWidth: 1,
       borderLeftColor: theme.border,
       paddingLeft: 8,
       marginLeft: 6,
-      fontSize: 11,
+      fontSize: 12,
+      lineHeight: 18,
       color: theme.text,
       marginTop: 4,
       flexShrink: 1,
@@ -2520,7 +2561,8 @@ function makeStyles(theme: Theme) {
       wordBreak: 'break-all',
     },
     toolToggle: {
-      fontSize: 11,
+      fontFamily: SANS,
+      fontSize: 12,
       fontWeight: '600',
       color: theme.primary,
       marginTop: 6,
@@ -2540,13 +2582,15 @@ function makeStyles(theme: Theme) {
       gap: 8,
     },
     composerInput: {
+      fontFamily: SANS,
       flex: 1,
       borderWidth: 1,
       borderColor: theme.border,
       borderRadius: 6,
       paddingHorizontal: 10,
       paddingVertical: COMPOSER_PAD_V,
-      fontSize: 14,
+      fontSize: 16,
+      letterSpacing: -0.15,
       lineHeight: COMPOSER_LINE_HEIGHT,
       textAlignVertical: 'top',
       color: theme.text,
@@ -2603,6 +2647,7 @@ function makeStyles(theme: Theme) {
       justifyContent: 'center',
     },
     sendButtonText: {
+      fontFamily: SANS,
       color: theme.primaryText,
       fontWeight: '600',
     },
