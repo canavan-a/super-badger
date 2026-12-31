@@ -1,7 +1,8 @@
 import React, {useEffect, useState} from 'react';
-import {AccessibilityInfo, StyleSheet, Text, View} from 'react-native';
+import {StyleSheet, Text, View} from 'react-native';
 import {SANS} from '../fonts';
 import {useTheme} from '../theme';
+import {useReduceMotion} from '../useReduceMotion';
 import Svg, {Circle, G, Line, Polyline, Rect} from 'react-native-svg';
 
 // Mirrored by the TUI's sailWords (tui/internal/ui/sail.go) — keep the two in
@@ -161,23 +162,12 @@ function Chart({color, phase}: {color: string; phase: number}): React.JSX.Elemen
 export function SailingSpinner(): React.JSX.Element {
   const theme = useTheme();
   const [word, setWord] = useState(() => randomWord());
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const reduceMotion = useReduceMotion();
   const [phase, setPhase] = useState(0.4);
 
   useEffect(() => {
     const timer = setInterval(() => setWord(w => randomWord(w)), WORD_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    let alive = true;
-    // Promise.resolve: never trust a platform API to hand back a promise.
-    Promise.resolve(AccessibilityInfo.isReduceMotionEnabled?.())
-      .then(v => alive && setReduceMotion(!!v))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
   }, []);
 
   // The track is redrawn every frame (a polyline's points can't be driven by

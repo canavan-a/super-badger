@@ -128,8 +128,11 @@ function reply(text: string) {
   steps.push(() => (broadcast({type: 'msg', messageID: a, role: 'assistant'}), 0));
   stream('reasoning', para(4));
   const tid = id('p');
-  steps.push(() => (broadcast({type: 'part', messageID: a, partID: tid, kind: 'tool', tool: 'bash', status: 'running', input: {command: 'grep -rn onContentSizeChange src'}}), 0));
-  steps.push(() => (broadcast({type: 'part', messageID: a, partID: tid, kind: 'tool', tool: 'bash', status: 'completed', input: {command: 'grep -rn onContentSizeChange src'}, output: 'src/screens/StationDetailScreen.tsx:862'}), -700));
+  steps.push(() => (broadcast({type: 'part', messageID: a, partID: tid, kind: 'tool', tool: 'bash', status: 'running', input: {command: 'grep -rn onContentSizeChange src'}}), -1800));
+  steps.push(() => (broadcast({type: 'part', messageID: a, partID: tid, kind: 'tool', tool: 'bash', status: 'completed', input: {command: 'grep -rn onContentSizeChange src'}, output: 'src/screens/StationDetailScreen.tsx:862'}), 0));
+  const fid = id('p');
+  steps.push(() => (broadcast({type: 'part', messageID: a, partID: fid, kind: 'tool', tool: 'bash', status: 'running', input: {command: 'npm run lint'}}), -1800));
+  steps.push(() => (broadcast({type: 'part', messageID: a, partID: fid, kind: 'tool', tool: 'bash', status: 'error', input: {command: 'npm run lint'}, error: 'exit status 1'}), -700));
   stream('text', `${para(3)}\n\n## The fix\n\n- ${words(10)}\n- ${words(12)}\n- ${words(9)}\n\n\`\`\`tsx\n<FlatList\n  inverted\n  maintainVisibleContentPosition={{minIndexForVisible: 0}}\n/>\n\`\`\`\n\n${para(3)}`);
   steps.push(() => (broadcast({type: 'msg', messageID: a, role: 'assistant', done: true}), 0));
   steps.push(() => (broadcast({type: 'status', status: 'idle'}), 0));

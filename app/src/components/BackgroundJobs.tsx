@@ -6,6 +6,7 @@ import type {BackgroundJob} from '../chat';
 import {platformConfirm} from '../platformConfirm';
 import {Theme} from '../theme';
 import {Icon} from './Icon';
+import {RunStatusIcon} from './RunStatusIcon';
 
 // The short tag in front of a job's label.
 export function jobKindTag(kind: string): string {
@@ -100,16 +101,23 @@ export function BackgroundJobs({
           const status = isRunning
             ? formatElapsed(end - job.time.started)
             : job.status === 'completed'
-              ? '✓ done'
+              ? 'done'
               : job.status === 'cancelled'
                 ? 'stopped'
-                : '✗ failed';
+                : 'failed';
           return (
             <View key={job.id} style={styles.row}>
               <Text style={styles.tag}>{jobKindTag(job.kind)}</Text>
               <Text style={[styles.label, !isRunning && styles.labelDone]} numberOfLines={1}>
                 {job.label}
               </Text>
+              {!isRunning && (
+                <RunStatusIcon
+                  state={job.status === 'completed' ? 'done' : job.status === 'cancelled' ? 'stopped' : 'error'}
+                  theme={theme}
+                  size={13}
+                />
+              )}
               <Text style={[styles.status, job.status === 'error' && styles.statusError]}>{status}</Text>
               {isRunning ? (
                 <Pressable

@@ -40,6 +40,7 @@ import {allTurns, ChatState, Part, PendingPermission, PendingQuestion, Turn, tur
 import {BackgroundJobs} from '../components/BackgroundJobs';
 import {ChatImage} from '../components/ChatImage';
 import {ChatVideo} from '../components/ChatVideo';
+import {RunState, RunStatusIcon} from '../components/RunStatusIcon';
 import {SailingSpinner} from '../components/SailingSpinner';
 import {Icon} from '../components/Icon';
 import {PixelField} from '../components/PixelField';
@@ -1536,7 +1537,7 @@ const PartView = React.memo(function PartView({
       if (!part.text) return null;
       return <MarkdownText text={part.text} cursor={cursor} styles={styles} theme={theme} />;
     case 'tool':
-      return <ToolPartView part={part} styles={styles} />;
+      return <ToolPartView part={part} turnDone={turnDone} styles={styles} theme={theme} />;
     case 'file':
       return <Text style={styles.chip}>📄 {part.label}</Text>;
     case 'subtask':
@@ -1845,15 +1846,21 @@ function formatToolInput(input: unknown): string | null {
   }
 }
 
-function ToolPartView({part, styles}: {part: Extract<Part, {kind: 'tool'}>; styles: Styles}): React.JSX.Element {
+function ToolPartView({
+  part,
+  turnDone,
+  styles,
+  theme,
+}: {
+  part: Extract<Part, {kind: 'tool'}>;
+  turnDone: boolean;
+  styles: Styles;
+  theme: Theme;
+}): React.JSX.Element {
   const [expanded, setExpanded] = useState(false);
-  // A terminal-style status glyph: done, failed, or still going.
-  const [glyph, statusStyle] =
-    part.status === 'completed'
-      ? ['✓', styles.toolStatusOk]
-      : part.status === 'error'
-        ? ['✗', styles.toolStatusError]
-        : ['…', styles.toolStatusPending];
+  // A call its turn ended without finishing (an abort) isn't running anymore.
+  const state: RunState =
+    part.status === 'completed' ? 'done' : part.status === 'error' ? 'error' : turnDone ? 'stopped' : 'running';
 
   const inputText = part.status === 'pending' || part.status === 'running' ? formatToolInput(part.input) : null;
 
@@ -1869,9 +1876,7 @@ function ToolPartView({part, styles}: {part: Extract<Part, {kind: 'tool'}>; styl
   return (
     <View style={styles.toolBox}>
       <Pressable style={styles.toolHeader} onPress={() => setExpanded(e => !e)}>
-        <Text style={[styles.toolStatus, statusStyle]} accessibilityLabel={part.status}>
-          {glyph}
-        </Text>
+        <RunStatusIcon state={state} theme={theme} />
         <Text style={styles.toolName} numberOfLines={expanded ? undefined : 1}>
           <Text style={styles.promptMark}>{'$ '}</Text>
           {part.title || part.tool}
@@ -2462,32 +2467,17 @@ function makeStyles(theme: Theme) {
       color: theme.textMuted,
       fontStyle: 'italic',
     },
-    // A tool call reads like a terminal line ("✓ $ bash ls -la"), its input
+    // A tool call reads like a terminal line ("$ bash ls -la"), its input
     // and output indented under a rule.
     toolBox: {
       paddingVertical: 2,
       minWidth: 0,
       alignSelf: 'stretch',
     },
-    toolStatus: {
-      fontFamily: SANS,
-      fontSize: 12,
-      width: 14,
-      textAlign: 'center',
-    },
-    toolStatusOk: {
-      color: theme.success,
-    },
-    toolStatusError: {
-      color: theme.danger,
-    },
-    toolStatusPending: {
-      color: theme.textMuted,
-    },
     toolHeader: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
+      gap: 8,
       minWidth: 0,
     },
     // On a tool call that runs as a background job (see BackgroundJobs).
