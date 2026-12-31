@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {ActivityIndicator, Image, Modal, Pressable, StyleSheet, Text, View} from 'react-native';
 
+import {SANS} from '../fonts';
 import {mediaURL} from '../api';
 import {saveImage} from '../imageDownload';
 import {Theme} from '../theme';
@@ -107,6 +108,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   failed: {
+    fontFamily: SANS,
     fontSize: 12,
     alignSelf: 'flex-start',
     paddingHorizontal: 8,

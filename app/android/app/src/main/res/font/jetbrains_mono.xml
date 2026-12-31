@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- app:* is what androidx reads below API 26. -->
+<font-family xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+  <font android:font="@font/jetbrains_mono_regular" android:fontWeight="400" android:fontStyle="normal"
+      app:font="@font/jetbrains_mono_regular" app:fontWeight="400" app:fontStyle="normal" />
+  <font android:font="@font/jetbrains_mono_italic" android:fontWeight="400" android:fontStyle="italic"
+      app:font="@font/jetbrains_mono_italic" app:fontWeight="400" app:fontStyle="italic" />
+  <font android:font="@font/jetbrains_mono_bold" android:fontWeight="700" android:fontStyle="normal"
+      app:font="@font/jetbrains_mono_bold" app:fontWeight="700" app:fontStyle="normal" />
+</font-family>

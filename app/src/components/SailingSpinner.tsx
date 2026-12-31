@@ -1,5 +1,6 @@
 import React, {useEffect, useState} from 'react';
 import {AccessibilityInfo, StyleSheet, Text, View} from 'react-native';
+import {SANS} from '../fonts';
 import {useTheme} from '../theme';
 import Svg, {Circle, G, Line, Polyline, Rect} from 'react-native-svg';
 
@@ -215,6 +216,7 @@ const styles = StyleSheet.create({
     height: BOX,
   },
   word: {
+    fontFamily: SANS,
     fontSize: 12,
     fontStyle: 'italic',
   },

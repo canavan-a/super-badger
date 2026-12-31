@@ -1,6 +1,7 @@
 import React, {useEffect, useMemo, useState} from 'react';
 import {Pressable, StyleSheet, Text, View} from 'react-native';
 
+import {SANS} from '../fonts';
 import type {BackgroundJob} from '../chat';
 import {platformConfirm} from '../platformConfirm';
 import {Theme} from '../theme';
@@ -159,6 +160,7 @@ function makeStyles(theme: Theme) {
     },
     barText: {
       flex: 1,
+      fontFamily: SANS,
       fontSize: 12,
       color: theme.textMuted,
     },
@@ -175,6 +177,7 @@ function makeStyles(theme: Theme) {
       borderTopColor: theme.border,
     },
     tag: {
+      fontFamily: SANS,
       fontSize: 10,
       fontWeight: '700',
       textTransform: 'uppercase',
@@ -188,6 +191,7 @@ function makeStyles(theme: Theme) {
     label: {
       flex: 1,
       minWidth: 0,
+      fontFamily: SANS,
       fontSize: 12,
       color: theme.text,
     },
@@ -195,6 +199,7 @@ function makeStyles(theme: Theme) {
       color: theme.textMuted,
     },
     status: {
+      fontFamily: SANS,
       fontSize: 11,
       color: theme.textMuted,
       fontVariant: ['tabular-nums'],

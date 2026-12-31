@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {ActivityIndicator, StyleSheet, Text, View} from 'react-native';
 import Video from 'react-native-video';
 
+import {SANS} from '../fonts';
 import {mediaURL} from '../api';
 import {Theme} from '../theme';
 
@@ -89,6 +90,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   failed: {
+    fontFamily: SANS,
     fontSize: 12,
     alignSelf: 'flex-start',
     paddingHorizontal: 8,
